@@ -1,0 +1,387 @@
+/* Giao diện. Dữ liệu: banks/{id}, loans/{id} (xe, phí, phiếu trả, nhật ký nằm trong khoản vay), settings/main.
+   Phải đăng nhập mới xem được; chỉ mã có quyền ghi mới sửa được (xem store.js). */
+{
+const C = Core, { fmt, vn } = C, $ = s => document.querySelector(s), dlg = $('#dlg');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const DW = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+const wd = s => `${DW[C.dow(s)]}, ${vn(s)}`;
+const dec = (n, k) => n.toFixed(k).replace(/\.?0+$/, '').replace('.', ',');
+const short = n => n >= 1e9 ? dec(n / 1e9, 2) + ' tỷ' : n >= 1e6 ? dec(n / 1e6, 1) + ' triệu' : fmt(n) + ' đ';
+const digits = s => +String(s).replace(/\D/g, '') || 0;
+const pct = s => { const t = String(s ?? '').trim().replace(',', '.'); return /^\d+(\.\d{1,4})?$/.test(t) ? +t : NaN; };
+const TYPE = { xe: 'Vay nhập xe', vld: 'Vay vốn lưu động', tdh: 'Vay trung, dài hạn' };
+const RS = { '': 'Không', A: 'Điều chỉnh kỳ hạn lần đầu', B: 'Gia hạn nợ lần đầu', 2: 'Cơ cấu lần thứ hai', 3: 'Cơ cấu lần thứ ba trở lên' };
+const FEE = { upas: 'Phí UPAS', lc: 'Phí mở L/C', gn: 'Phí giải ngân', tt: 'Phí chuyển tiền', tn: 'Phí trả nợ trước hạn', bh: 'Phí bảo hiểm', khac: 'Phí khác' };
+const feeSum = l => C.liveFees(l).reduce((t, f) => t + f.amount, 0) + C.livePays(l).reduce((t, p) => t + (p.penalty || 0), 0);
+const carNo = l => { const c = C.liveCars(l), h = c.filter(x => x.vin), m = c.length - h.length, kinds = [...new Set(c.map(x => x.model).filter(Boolean))].join(', '); return (h.length ? `<span class="vin">${esc(h[0].vin)}</span>${h.length > 1 ? `<small>và ${h.length - 1} xe khác</small>` : ''}` : '') + (m || !c.length ? `<span class="${l.c?.closed ? 'sm' : 'bad'}">${l.c?.closed ? 'File không ghi số xe' : m ? `Thiếu số ${m} xe` : 'Thiếu số xe'}</span>${kinds ? `<small>${c.length} ${esc(kinds)}</small>` : ''}` : ''); };
+const rateText = l => l.check?.rate ? 'chưa rõ lãi suất' : dec(C.rateAt(l, S.now), 4) + '%';
+const dueText = l => vn(l.due) + (l.check?.due ? ' (tạm tính)' : '');
+const startText = l => vn(l.start) + (l.check?.start ? ' (tạm tính)' : '');
+const tag = g => g ? `<span class="tag t${g}">Nhóm ${g}</span>` : '<span class="tag">Đã tất toán</span>';
+
+const S = { loans: [], banks: [], set: {}, got: {}, fresh: {}, now: C.today(), view: 'tong-quan', q: '', fb: '', fs: 'open', cq: '', cs: 'in', hz: 30, f: null, store: null, dead: '', mine: new Set() };
+const EDIT = new Set(['newloan', 'newbank', 'editbank', 'delbank', 'edit', 'pay', 'save', 'void', 'del', 'undel', 'sold']);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- Kho dữ liệu ----------
+const errText = e => ({ login: 'Hết phiên đăng nhập. Đăng nhập lại rồi bấm lưu.', expired: 'Mã truy cập đã hết hạn hoặc bị thu hồi. Đăng nhập lại.', wrong: 'Mã truy cập không đúng.', denied: 'Tài khoản này chỉ được xem, không được sửa.', noaccess: 'Mã này không được cấp quyền xem dữ liệu.', gone: 'Khoản vay này không còn trong dữ liệu.', nodata: 'Chưa tìm thấy dữ liệu trên GitHub.', offline: 'Không kết nối được GitHub. Kiểm tra mạng rồi bấm lại.' }[e?.code] || 'Không lưu được. Bấm lại sau ít phút.');
+const logOf = a => ({ log: { [uid()]: { t: new Date().toISOString(), a } } });
+
+const calcAll = () => {
+  const opt = { holidays: S.set.holidays || [], penalty: S.set.penalty || 150 };
+  S.L = S.loans.filter(l => !l.deleted).map(l => ({ ...l, c: C.calc(l, S.now, opt) })); S.opt = opt;
+  for (const l of S.L) l.a = C.around(l, S.L);
+  S.dups = C.dups(S.L);
+};
+const bankName = id => S.banks.find(b => b.id === id)?.name || 'Ngân hàng đã xóa';
+const bankGroup = id => Math.max(0, ...S.L.filter(l => l.bank === id).map(l => l.c.group));
+const obText = o => o.kind === 'g' ? 'Gốc' : `Lãi ${vn(o.start)} – ${vn(o.due)}`;
+const openObs = () => S.L.flatMap(l => l.c.open.map(o => ({ ...o, l }))).sort((a, b) => a.safe < b.safe ? -1 : a.safe > b.safe ? 1 : a.due < b.due ? -1 : 1);
+const inText = o => o.days ? `<span class="bad">Quá hạn ${o.days} ngày</span>` : o.inDays === 0 ? '<span class="bad">Đến hạn hôm nay</span>' : o.safeIn <= 0 ? `<span class="bad">Trả ngay hôm nay</span>` : `<span class="${o.safeIn <= 3 ? 'bad' : o.safeIn <= 7 ? 'wrn' : ''}">Còn ${o.safeIn} ngày</span>`;
+
+// ---------- Màn hình ----------
+const ready = () => S.got.loans && S.got.banks && S.got.settings;
+const seenAt = () => { try { return localStorage.getItem('bid-seen') || ''; } catch { return ''; } };
+const events = () => S.loans.flatMap(l => Object.values(l.log || {}).map(e => ({ ...e, l }))).sort((a, b) => a.t < b.t ? 1 : -1);
+const when = t => { const d = new Date(t); return new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }).format(d); };
+
+const render = () => {
+  document.body.classList.toggle('can', !!S.edit);
+  $('#conn').innerHTML = S.local ? '<p class="note">Bản chạy thử trên máy, dữ liệu mất khi đóng trang.</p>' : S.err ? `<p class="note e">${S.err === 'nodata' ? 'Không đọc được dữ liệu. Tài khoản có thể đã bị thu hồi quyền.' : S.err === 'expired' ? 'Mã truy cập đã hết hạn hoặc bị thu hồi. Hỏi người quản lý để nhận mã mới.' : S.err === 'broken' ? 'Tệp dữ liệu bị lỗi. Chưa dùng số liệu trên trang để quyết định trả nợ.' : 'Không kết nối được GitHub. Số liệu trên màn hình có thể đã cũ.'}</p>` : '';
+  if (!S.local && !S.store.inside()) { // chưa đăng nhập: không có số liệu nào trên màn hình
+    S.got = {}; S.loans = []; S.banks = []; S.set = {}; S.L = []; S.shown = ''; if (S.f && S.f.type !== 'login') { S.f = null; dlg.close(); }
+    $('#nav').innerHTML = ''; $('#ink').style.width = 0; $('#hero').hidden = true; $('#hero').innerHTML = ''; $('#upd').textContent = '';
+    if (!['offline', 'nodata', 'expired', 'broken'].includes(S.err)) $('#conn').innerHTML = '';
+    $('#acc').innerHTML = ''; $('#view').innerHTML = `<div class="gate pan">${CAR}<h1>Khoản vay BYD Vinh</h1><p>Dữ liệu nội bộ. Chỉ người được cấp tài khoản mới xem được.</p><button class="p" data-act="login">Đăng nhập</button></div>`; return;
+  }
+  $('#acc').innerHTML = S.local ? '' : `<span>${S.edit ? '' : 'Chỉ xem'}</span><button class="s" data-act="logout">Đăng xuất</button>`;
+  const up = S.store?.updated(); $('#upd').textContent = up ? `Dữ liệu cập nhật lúc ${when(up)}.` : '';
+  if (!ready()) { $('#hero').hidden = true; if (S.err) $('#view').innerHTML = ''; return; }
+  calcAll();
+  const due = openObs(), hot = due.filter(o => o.safeIn <= 3).length, unseen = events().filter(e => e.t > seenAt() && /^Thêm khoản vay/.test(e.a)).length;
+  const N = [['tong-quan', 'Tổng quan', hot], ['khoan-vay', 'Khoản vay'], ['xe', 'Xe thế chấp'], ['ngan-hang', 'Ngân hàng'], ['nhat-ky', 'Nhật ký', S.view === 'nhat-ky' ? 0 : unseen], ['cai-dat', 'Nhắc hạn, sao lưu']];
+  $('#nav').innerHTML = N.map(([h, t, n]) => `<a href="#${h}"${S.view === h ? ' aria-current="page"' : ''}>${t}${n ? `<i>${n}</i>` : ''}</a>`).join('');
+  const cur = $('#nav [aria-current]'); if (cur && S.navAt !== S.view) { S.navAt = S.view; $('#navw').scrollTo({ left: cur.offsetLeft - 40, behavior: calm ? 'auto' : 'smooth' }); }
+  $('#hero').hidden = S.view !== 'tong-quan';
+  const a = document.activeElement, keep = a?.id && $('#view').contains(a) ? [a.id, a.selectionStart] : 0;
+  const go = S.shown !== S.view; S.shown = S.view; $('#view').classList.toggle('enter', go); $('#hero').classList.toggle('enter', go);
+  $('#view').innerHTML = { 'tong-quan': vHome, 'khoan-vay': vLoans, xe: vCars, 'ngan-hang': vBanks, 'nhat-ky': vLog, 'cai-dat': vSet }[S.view](due);
+  if (keep) { const e = document.getElementById(keep[0]); e?.focus({ preventScroll: true }); if (keep[1] != null && e?.setSelectionRange) try { e.setSelectionRange(keep[1], keep[1]); } catch {} }
+  if (go) { if (!calm && S.view === 'tong-quan') countUp(); }
+  ink();
+  if (S.view === 'nhat-ky') try { localStorage.setItem('bid-seen', new Date().toISOString()); } catch {}
+};
+
+// Số chạy lên khi mở trang, luôn dừng đúng số thật
+const countUp = () => document.querySelectorAll('#hero [data-n]').forEach(e => { const n = +e.dataset.n, t0 = performance.now(), end = e.textContent, go = t => { if (!e.isConnected) return; const k = Math.min(1, (t - t0) / 700); e.textContent = k < 1 ? fmt(n * (1 - (1 - k) ** 3)) + ' đ' : end; if (k < 1) requestAnimationFrame(go); }; if (n) { requestAnimationFrame(go); setTimeout(() => { if (e.isConnected) e.textContent = end; }, 900); } });
+// Gạch chân trượt theo mục đang mở
+const ink = () => { const a = $('#nav [aria-current]'), i = $('#ink'); if (a && i) { i.style.width = a.offsetWidth + 'px'; i.style.transform = `translateX(${a.offsetLeft}px)`; } };
+addEventListener('resize', () => ink()); document.fonts?.ready.then(() => ink()); document.fonts?.addEventListener('loadingdone', () => ink());
+const CAR = '<svg viewBox="0 0 92 36" aria-hidden="true"><path d="M4 25c0-6 3-8 10-9l9-1c6-6 12-10 22-10h9c9 0 14 4 20 10l9 2c5 1 6 4 6 8v2H4z" fill="#fff"/><path d="M28 15c5-5 9-7 17-7h2v7zM51 8h4c6 0 10 3 14 7H51z" fill="#2b3138"/><path d="M83 18l5 2v2h-5z" fill="#ffd27a"/><path d="M4 20h4v3H4z" fill="#ff5a4d"/><g class="wh"><circle cx="22" cy="27" r="7" fill="#1b1f24"/><path d="M22 22v10M17 27h10" stroke="#cfd5db" stroke-width="2"/></g><g class="wh"><circle cx="70" cy="27" r="7" fill="#1b1f24"/><path d="M70 22v10M65 27h10" stroke="#cfd5db" stroke-width="2"/></g></svg>';
+// Con đường 30 ngày: xe là hôm nay, mỗi cọc là một ngày phải trả
+const road = due => { const m = {}; for (const o of due) if (o.safeIn <= 30) { const d = Math.max(0, o.safeIn); (m[d] ||= { s: 0, n: 0, late: false, at: C.add(S.now, d) }); m[d].s += o.left; m[d].n++; if (o.days) m[d].late = true; } let last = -99;
+  return `<div class="road" role="img" aria-label="Các ngày phải trả trong 30 ngày tới"><span class="car">${CAR}</span>${Object.entries(m).filter(([d]) => +d > 0).map(([d, x], i) => { const p = 8 + d / 30 * 88, lab = p - last >= 17; if (lab) last = p; return `<span class="pin${d <= 3 ? ' hot' : ''}" style="left:${p}%;animation-delay:${.25 + i * .07}s" title="${wd(x.at)}: ${fmt(x.s)} đ"><i></i>${lab ? `<b>${vn(x.at).slice(0, 5)}</b><small>${short(x.s)}</small>` : ''}</span>`; }).join('')}</div>`; };
+
+const obRow = o => `<tr><td><b>${wd(o.days ? o.due : o.safe)}</b>${o.off && !o.days ? `<small>Đến hạn ${vn(o.due)}, trùng ${o.off}</small>` : ''}</td>
+<td><button class="l" style="padding:0;min-height:0;text-align:left" data-act="detail" data-id="${esc(o.l.id)}">${esc(o.l.code)}</button><small>${esc(bankName(o.l.bank))}</small></td>
+<td>${carNo(o.l)}</td><td>${obText(o)}${o.kind === 'l' && !o.paid ? '<small>tạm tính</small>' : ''}</td><td class="r"><b>${fmt(o.left)}</b></td>
+<td>${inText(o)}${o.days && o.l.c.jump ? `<small>Lên nhóm ${o.l.c.jump.group} ngày ${vn(o.l.c.jump.date)}</small>` : ''}</td>
+<td class="r"><button class="s" data-act="pay" data-id="${esc(o.l.id)}" data-k="${esc(o.key)}">Ghi trả</button></td></tr>`;
+const obHead = '<thead><tr><th>Trả chậm nhất</th><th>Khế ước</th><th>Số xe</th><th>Khoản</th><th class="r">Số tiền (đ)</th><th>Thời hạn</th><th></th></tr></thead>';
+
+const vHome = due => {
+  const H = $('#hero'), od = due.filter(o => o.days), now0 = due.filter(o => !o.days && o.safeIn <= 0), wk = due.filter(o => !o.days && o.safeIn > 0 && o.safeIn <= 7);
+  const sum = x => x.reduce((t, o) => t + o.left, 0), op = S.L.filter(l => !l.c.closed), top = Math.max(0, ...op.map(l => l.c.group));
+  const m30 = due.filter(o => o.safeIn <= 30);
+  H.className = od.length || now0.length ? 'bad' : '';
+  const jump = op.map(l => l.c.jump).filter(Boolean).sort((a, b) => a.date < b.date ? -1 : 1)[0];
+  const t = !S.L.length ? 'Chưa có khoản vay nào' : od.length ? `${new Set(od.map(o => o.l.id)).size} khoản vay đang quá hạn ${short(sum(od))}` : now0.length ? `Phải trả ${short(sum(now0))} ngay hôm nay` : wk.length ? `${wk.length} kỳ phải trả trong 7 ngày tới` : 'Không có khoản nào quá hạn';
+  const p = od.length ? (jump ? `Sớm nhất nhảy lên nhóm ${jump.group} vào ${wd(jump.date)} nếu chưa trả.` : 'Trả ngay và giữ chứng từ.') : now0.length ? 'Trả ngay trong hôm nay để không bị quá hạn.' : due[0] ? `Kỳ gần nhất: ${wd(due[0].safe)}, ${fmt(due[0].left)} đ, khế ước ${esc(due[0].l.code)}.` : 'Mọi khoản vay bạn nhập sẽ được theo dõi hạn trả tại đây.';
+  H.innerHTML = `<div class="in"><p>Hôm nay, ${wd(S.now)}</p><h1>${t}</h1><p>${p}</p>${S.L.length ? road(due) : ''}<div class="fig"><div><span>Tổng dư nợ gốc</span><strong data-n="${op.reduce((t, l) => t + l.c.balance, 0)}">${fmt(op.reduce((t, l) => t + l.c.balance, 0))} đ</strong></div><div><span>Phải trả đến hết 30 ngày tới</span><strong data-n="${sum(m30)}">${fmt(sum(m30))} đ</strong></div><div><span>Khoản đang vay</span><strong>${op.length}</strong></div><div><span>Nhóm nợ cao nhất (ước tính)</span><strong>${top ? 'Nhóm ' + top : 'Chưa có'}</strong></div></div></div>`;
+  if (!S.L.length) return `<div class="pan emp"><h2>Bắt đầu theo dõi</h2><ol><li>Thêm ngân hàng đang cho đại lý vay, kèm hạn mức và ngày trả lãi hằng tháng.</li><li>Nhập từng khế ước nhận nợ: ngày giải ngân, ngày đến hạn, số tiền, lãi suất và số từng xe.</li><li>Mỗi khi ngân hàng thu tiền, bấm Ghi trả để cập nhật dư nợ và nhóm nợ.</li></ol><div class="bar">${S.banks.length ? '<button class="p" data-act="newloan">Thêm khoản vay</button>' : '<button class="p" data-act="newbank">Thêm ngân hàng</button>'}</div></div>`;
+  const g = [['Quá hạn', od], ['Phải trả hôm nay', now0], ['Trong 3 ngày tới', wk.filter(o => o.safeIn <= 3)], ['Từ 4 đến 7 ngày', wk.filter(o => o.safeIn > 3)], [S.hz > 999 ? 'Sau 7 ngày' : `Từ 8 đến ${S.hz} ngày`, due.filter(o => o.safeIn > 7 && o.safeIn <= S.hz)]].filter(x => x[1].length);
+  // Dư gốc đến hạn theo tháng
+  const mon = {}; for (const o of due) if (o.kind === 'g') { const k = o.due < S.now ? 'Quá hạn' : o.due.slice(0, 7); mon[k] = (mon[k] || 0) + o.left; }
+  const mk = Object.keys(mon).sort((a, b) => a === 'Quá hạn' ? -1 : b === 'Quá hạn' ? 1 : a < b ? -1 : 1).slice(0, 8), mx = Math.max(1, ...mk.map(k => mon[k]));
+  const ev = events().filter(e => /^Thêm khoản vay/.test(e.a) && !e.l.deleted).slice(0, 5), sold = carList().filter(c => c.st === 'sold');
+  return `<div class="bar"><h2>Việc phải trả</h2><select id="hz" aria-label="Khoảng thời gian">${[30, 60, 90, 3650].map(n => `<option value="${n}"${S.hz === n ? ' selected' : ''}>${n > 999 ? 'Tất cả các kỳ' : `Trong ${n} ngày`}</option>`).join('')}</select><button class="p" data-act="newloan">Thêm khoản vay</button></div>
+${(x => x.length ? `<details class="note e"><summary><b>${x.length} khoản đang vay còn thiếu thông tin, ${x.reduce((t, l) => t + C.liveCars(l).filter(c => !c.vin).length, 0)} xe chưa có số.</b> Bấm để xem</summary><ul>${x.map(l => `<li><button class="l" style="padding:0;min-height:0" data-act="detail" data-id="${esc(l.id)}">${esc(l.code)}</button>: ${esc(C.gaps(l).join(' '))}</li>`).join('')}</ul></details>` : '')(op.filter(l => C.gaps(l).length))}
+${S.dups.map(d => `<p class="note${d.hard ? ' e' : ''}"><b>${d.kind === 'code' ? 'Trùng khế ước' : d.hard ? 'Trùng xe' : 'Xe từng vay ở khế ước khác'}: ${esc(d.key)}.</b> Có ở ${d.loans.map(l => `${esc(l.code)} (${esc(bankName(l.bank))}, ${fmt(l.principal)} đ)`).join(', ')}.</p>`).join('')}
+${sold.length ? `<p class="note">${sold.length} xe đã bán nhưng chưa trả nợ ngân hàng: ${sold.slice(0, 4).map(c => esc(c.vin)).join(', ')}${sold.length > 4 ? '…' : ''}. <a href="#xe" style="color:inherit">Xem xe</a></p>` : ''}
+<div class="pan">${g.length ? `<table class="stack">${obHead}${g.map(([h, x]) => `<tbody><tr><th colspan="7">${h}: ${fmt(sum(x))} đ</th></tr>${x.map(obRow).join('')}</tbody>`).join('')}</table>` : `<p>Không có kỳ nào phải trả trong ${S.hz} ngày tới.</p>`}</div>
+<div class="two"><div><h2 style="margin-bottom:10px">Gốc đến hạn theo tháng</h2><div class="pan bars">${mk.map(k => `<div><span${k === 'Quá hạn' ? ' class="bad"' : ''}>${k === 'Quá hạn' ? k : k.split('-').reverse().join('/')}</span><span class="trk"><i class="${k === 'Quá hạn' ? 'o' : ''}" style="width:${mon[k] / mx * 100}%"></i></span><b class="r">${short(mon[k])}</b></div>`).join('') || '<p>Không còn dư nợ gốc.</p>'}</div></div>
+<div><h2 style="margin-bottom:10px">Khoản vay mới thêm</h2><div class="pan"><table>${ev.map(e => `<tr><td><b>${esc(e.l.code)}</b><small>${esc(bankName(e.l.bank))}, ${when(e.t)}</small></td><td class="r">${short(e.l.principal)}<small>hạn ${vn(e.l.due)}</small></td></tr>`).join('') || '<tr><td>Chưa có.</td></tr>'}</table></div></div></div>`;
+};
+
+const loanRows = () => { const q = S.q.trim().toLowerCase(); return S.L.filter(l => (!S.fb || l.bank === S.fb) && (S.fs === 'all' || (S.fs === 'open') === !l.c.closed) && (!q || [l.code, bankName(l.bank), l.note, ...C.liveCars(l).flatMap(c => [c.vin, c.model])].join(' ').toLowerCase().includes(q))).sort((a, b) => (a.c.next?.due || '9') < (b.c.next?.due || '9') ? -1 : 1); };
+const vLoans = () => {
+  const r = loanRows();
+  return `<div class="bar"><h2>Khoản vay</h2><input id="q" type="search" placeholder="Số khế ước, số xe" aria-label="Tìm khoản vay" value="${esc(S.q)}"><select id="fb" aria-label="Lọc ngân hàng"><option value="">Mọi ngân hàng</option>${S.banks.map(b => `<option value="${esc(b.id)}"${S.fb === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select><select id="fs" aria-label="Lọc tình trạng">${[['open', 'Đang vay'], ['closed', 'Đã tất toán'], ['all', 'Tất cả']].map(([k, t]) => `<option value="${k}"${S.fs === k ? ' selected' : ''}>${t}</option>`).join('')}</select><button class="p" data-act="newloan">Thêm khoản vay</button></div>
+<div class="pan"><table class="stack" id="tl"><thead><tr><th>Khế ước</th><th>Số xe</th><th>Kỳ hạn, lãi suất</th><th class="r">Dư nợ trước vay (đ)</th><th class="r">Đã giải ngân (đ)</th><th class="r">Dư nợ sau vay (đ)</th><th class="r">Phí (đ)</th><th class="r">Gốc còn nợ (đ)</th><th>Kỳ phải trả tới</th><th>Nhóm nợ</th></tr></thead><tbody>${r.map(l => `<tr><td><button class="l" style="padding:0;min-height:0;text-align:left" data-act="detail" data-id="${esc(l.id)}">${esc(l.code)}</button><small>${esc(bankName(l.bank))}</small></td><td>${carNo(l)}</td><td>${l.check?.due || l.check?.start ? 'Chưa rõ kỳ hạn' : C.term(l.start, l.due)}, ${rateText(l)}<small>${startText(l)} – ${dueText(l)}</small></td><td class="r">${fmt(l.a.before)}</td><td class="r"><b>${fmt(l.principal)}</b></td><td class="r">${fmt(l.a.after)}</td><td class="r">${fmt(feeSum(l))}</td><td class="r"><b>${fmt(l.c.balance)}</b></td><td>${l.c.next ? `${inText(l.c.next)}<small>${l.c.next.kind === 'g' ? 'Gốc' : 'Lãi'} ${fmt(l.c.next.left)} đ</small>` : 'Không còn'}</td><td>${tag(l.c.group)}${l.c.group > 1 ? `<small>${esc(l.c.why)}</small>` : ''}${!l.c.closed && C.gaps(l).length ? '<small class="bad">Cần bổ sung</small>' : ''}</td></tr>`).join('') || `<tr><th colspan="10" style="border:0">Không có khoản vay nào khớp.</th></tr>`}</tbody>${r.length ? `<tbody class="sum"><tr><td><b>Cộng ${r.length} khoản</b></td><td></td><td></td><td></td><td class="r"><b>${fmt(r.reduce((t, l) => t + l.principal, 0))}</b></td><td></td><td class="r"><b>${fmt(r.reduce((t, l) => t + feeSum(l), 0))}</b></td><td class="r"><b>${fmt(r.reduce((t, l) => t + l.c.balance, 0))}</b></td><td></td><td></td></tr></tbody>` : ''}</table></div>`;
+};
+
+const carList = () => S.L.flatMap(l => C.liveCars(l).map(c => ({ ...c, l, st: l.c.balance <= 0 || l.c.paidCars.has(c.id) ? 'paid' : c.sold ? 'sold' : 'in' })));
+const CST = { in: 'Đang thế chấp', sold: 'Đã bán, chưa trả nợ', paid: 'Đã trả nợ' };
+const vCars = () => {
+  const all = carList(), q = S.cq.trim().toLowerCase(), r = all.filter(c => (S.cs === 'all' || (S.cs === 'in' ? c.st !== 'paid' : c.st === S.cs)) && (!q || [c.vin, c.model, c.color, c.l.code].join(' ').toLowerCase().includes(q))).sort((a, b) => a.l.due < b.l.due ? -1 : 1);
+  return `<div class="bar"><h2>Xe thế chấp</h2><input id="cq" type="search" placeholder="Số xe, dòng xe" aria-label="Tìm xe" value="${esc(S.cq)}"><select id="cs" aria-label="Lọc tình trạng xe">${[['in', 'Chưa trả nợ'], ['sold', 'Đã bán, chưa trả nợ'], ['paid', 'Đã trả nợ'], ['all', 'Tất cả']].map(([k, t]) => `<option value="${k}"${S.cs === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+<div class="pan"><table class="stack"><thead><tr><th>Số xe</th><th>Dòng xe</th><th>Khế ước</th><th>Đến hạn</th><th class="r">Tiền vay (đ)</th><th>Tình trạng</th><th></th></tr></thead><tbody>${r.map(c => `<tr><td>${c.vin ? `<b class="vin">${esc(c.vin)}</b>` : '<span class="bad">Chưa có số xe</span>'}</td><td>${esc(c.model)}<small>${esc(c.color)}</small></td><td><button class="l" style="padding:0;min-height:0;text-align:left" data-act="detail" data-id="${esc(c.l.id)}">${esc(c.l.code)}</button><small>${esc(bankName(c.l.bank))}</small></td><td>${dueText(c.l)}</td><td class="r">${c.amount ? fmt(c.amount) : 'Chưa rõ'}</td><td class="${c.st === 'sold' ? 'bad' : ''}">${CST[c.st]}${c.sold ? `<small>bán ${vn(c.sold)}</small>` : ''}</td><td class="r">${c.st === 'paid' ? '' : `<button class="s" data-act="sold" data-id="${esc(c.l.id)}" data-c="${esc(c.id)}">${c.sold ? 'Bỏ đánh dấu bán' : 'Đã bán'}</button> <button class="s" data-act="pay" data-id="${esc(c.l.id)}" data-c="${esc(c.id)}">Trả nợ xe</button>`}</td></tr>`).join('') || '<tr><th colspan="7" style="border:0">Không có xe nào khớp.</th></tr>'}</tbody>${r.length ? `<tbody><tr><td><b>Cộng ${r.length} xe</b></td><td></td><td></td><td></td><td class="r"><b>${fmt(r.reduce((t, c) => t + c.amount, 0))}</b></td><td></td><td></td></tr></tbody>` : ''}</table></div>`;
+};
+
+const vBanks = () => `<div class="bar"><h2>Ngân hàng và hạn mức</h2><button class="p" data-act="newbank">Thêm ngân hàng</button></div><div class="banks">${S.banks.map(b => {
+  const o = S.L.filter(l => l.bank === b.id && !l.c.closed), u = o.reduce((t, l) => t + l.c.balance, 0), p = b.limit ? u / b.limit * 100 : 0, g = bankGroup(b.id), x = b.expiry ? C.diff(S.now, b.expiry) : null;
+  return `<div class="pan"><div class="bar" style="margin:0"><h2>${esc(b.name)}</h2>${o.length ? tag(g) : ''}</div><dl><dt>Dư nợ gốc</dt><dd><b>${fmt(u)} đ</b></dd>${b.limit ? `<dt>Hạn mức</dt><dd>${fmt(b.limit)} đ</dd><dt>Còn lại theo hạn mức</dt><dd class="${u > b.limit ? 'bad' : ''}">${u > b.limit ? 'Vượt ' + fmt(u - b.limit) : fmt(b.limit - u)} đ</dd>` : ''}<dt>Khoản đang vay</dt><dd>${o.length}</dd>${b.asset ? `<dt>Tài sản bảo đảm định giá</dt><dd>${fmt(b.asset)} đ</dd><dt>Còn được giải ngân theo tài sản</dt><dd class="${u > b.asset ? 'bad' : ''}"><b>${u > b.asset ? 'Vượt ' + fmt(u - b.asset) : fmt(b.asset - u)} đ</b></dd>` : ''}${b.expiry ? `<dt>Hết hạn hạn mức</dt><dd class="${x <= 30 ? 'bad' : ''}">${vn(b.expiry)}${x < 0 ? ', đã hết' : x <= 60 ? `, còn ${x} ngày` : ''}</dd>` : ''}</dl>${b.limit ? `<div class="trk" role="img" aria-label="Đã dùng ${dec(p, 1)}% hạn mức"><i class="${p >= 90 ? 'o' : ''}" style="width:${Math.min(100, p)}%"></i></div><small class="sm">Đã dùng ${dec(p, 1)}% hạn mức</small>` : ''}${g > 1 ? `<p class="bad">Mọi khoản vay tại ngân hàng này bị xếp cùng nhóm ${g}.</p>` : ''}${b.note ? `<p>${esc(b.note)}</p>` : ''}<button class="s" data-act="editbank" data-id="${esc(b.id)}" style="margin-top:10px">Sửa</button></div>`;
+}).join('') || '<div class="pan">Chưa có ngân hàng nào.</div>'}</div>
+<h2 style="margin-bottom:10px">Cách app xếp nhóm nợ</h2><div class="pan"><table class="stack"><thead><tr><th>Nhóm</th><th>Số ngày quá hạn</th><th>Tính từ khoản đến hạn ngày 01/03/2027</th></tr></thead><tbody>${[[1, 'Trong hạn hoặc quá hạn dưới 10 ngày', 'đến hết 10/03/2027'], [2, '10 đến 90 ngày', 'từ 11/03/2027'], [3, '91 đến 180 ngày', 'từ 31/05/2027'], [4, '181 đến 360 ngày', 'từ 29/08/2027'], [5, 'Trên 360 ngày', 'từ 25/02/2028']].map(([g, a, b]) => `<tr><td>${tag(g)}</td><td>${a}</td><td>${b}</td></tr>`).join('')}</tbody></table>
+<p>Căn cứ Điều 10 Thông tư 31/2024/TT-NHNN. Chậm gốc hoặc chậm lãi đều là quá hạn. Khách hàng có một khoản nhóm cao thì toàn bộ dư nợ tại ngân hàng đó theo nhóm cao nhất, và các ngân hàng khác điều chỉnh theo CIC. Sau khi trả đủ, ngân hàng còn theo dõi ít nhất 1 tháng (vay ngắn hạn) hoặc 3 tháng (vay trung, dài hạn) trước khi hạ nhóm. Đây là ước tính theo số ngày; kết quả chính thức do ngân hàng và CIC quyết định.</p></div>`;
+
+const vLog = () => { const del = S.loans.filter(l => l.deleted); return `<div class="bar"><h2>Nhật ký thay đổi</h2></div><div class="pan"><table id="log">${events().slice(0, 300).map(e => `<tr><td style="white-space:nowrap">${when(e.t)}</td><td><b>${esc(e.l.code)}</b><small>${esc(bankName(e.l.bank))}</small></td><td>${esc(e.a)}</td></tr>`).join('') || '<tr><td>Chưa có thay đổi nào.</td></tr>'}</table></div>${del.length ? `<h2 style="margin-bottom:10px">Khoản vay đã xóa</h2><div class="pan"><table>${del.map(l => `<tr><td><b>${esc(l.code)}</b><small>${esc(bankName(l.bank))}</small></td><td class="r">${fmt(l.principal)} đ</td><td class="r"><button class="s" data-act="undel" data-id="${esc(l.id)}">Khôi phục</button></td></tr>`).join('')}</table></div>` : ''}`; };
+
+const vSet = () => `<div class="two"><div><h2 style="margin-bottom:10px">Đưa lịch trả nợ vào điện thoại</h2><div class="pan"><p>Tải tệp lịch rồi mở bằng Google Calendar, Lịch iPhone hoặc Outlook. Mỗi kỳ trả được nhắc lúc 8 giờ sáng trước 7 ngày, 3 ngày, 1 ngày và đúng ngày trả chậm nhất.</p><p><b>Tải lại tệp mỗi khi thêm khoản vay hoặc trả nợ,</b> vì lịch trong điện thoại không tự cập nhật. Nên tạo một lịch riêng tên Trả nợ để xóa lịch cũ trước khi nhập lại.</p><div class="bar"><button class="p" data-act="ics">Tải lịch nhắc hạn</button></div></div>
+<h2 style="margin-bottom:10px">Sao lưu</h2><div class="pan"><p>Nên tải một bản mỗi tuần và cất trên máy công ty.</p><div class="bar"><button data-act="csv">Tải bảng kỳ trả (Excel)</button><button data-act="json">Tải toàn bộ dữ liệu</button></div></div></div>
+<div><h2 style="margin-bottom:10px">Cài đặt tính toán</h2><form class="pan" id="sf" style="padding-block:14px"><label><span>Lãi phạt trên gốc quá hạn (% của lãi suất vay)</span><input id="s-pen" inputmode="numeric" value="${esc(S.set.penalty || 150)}"></label><p class="ec">Chỉ dùng để ước tính tiền phạt. Theo hợp đồng tín dụng, thường là 150.</p><label><span>Ngày ngân hàng nghỉ bù, nghỉ thêm</span><textarea id="s-hol" rows="4" placeholder="24/12/2027">${esc((S.set.holidays || []).map(vn).join('\n'))}</textarea></label><p class="ec">Mỗi dòng một ngày, dạng ngày/tháng/năm. Thứ Bảy, Chủ nhật, Tết và các ngày lễ đã có sẵn.</p><div id="s-er"></div><button class="p">Lưu cài đặt</button></form>${S.edit && !S.local ? `<h2 style="margin:26px 0 10px">Cấp tài khoản xem</h2><div class="pan"><p>Mỗi người một mã riêng, đặt tên mã theo tên người đó. Mã này chỉ xem, không sửa được.</p>${tokSteps('Xem khoan vay - TEN NGUOI', 'read')}<p>Gửi mã riêng cho từng người. Khi ai nghỉ việc, vào <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">danh sách mã</a> và xóa mã của người đó, họ mất quyền xem ngay.</p></div>` : ''}</div></div>`;
+
+// ---------- Hộp thoại ----------
+const open = f => { S.f = f; dlg.classList.remove('out'); drawDlg(); if (!dlg.open) dlg.showModal(); };
+const close = () => { S.f = null; if (calm) return dlg.close(); dlg.classList.add('out'); setTimeout(() => { dlg.classList.remove('out'); if (!S.f) dlg.close(); }, 170); };
+dlg.addEventListener('cancel', e => { e.preventDefault(); if (!S.f || S.f.type === 'detail' || !S.f.dirty) close(); else toast('Còn dữ liệu chưa lưu.', 'Bỏ thay đổi', close); });
+const shell = (t, body, foot) => `<div class="dh"><h2>${t}</h2><button class="s" data-act="x">Đóng</button></div><div class="db">${body}</div>${foot ? `<div class="df">${foot}</div>` : ''}`;
+const drawDlg = () => { const y = dlg.scrollTop; dlg.innerHTML = { loan: dLoan, pay: dPay, bank: dBank, detail: dDetail, login: dLogin }[S.f.type](); if (!TO.hidden) dlg.append(TO); refresh(); dlg.scrollTop = y; };
+const F = (id, lab, html, cls = '') => `<label class="${cls}"><span>${lab}</span>${html}<small class="ec" data-e="${id}"></small></label>`;
+const inp = (k, o = '') => `<input id="f-${k}" data-f="${k}" value="${esc(S.f.v[k] ?? '')}" ${o}>`;
+const mon = k => `<input id="f-${k}" data-f="${k}" data-m inputmode="numeric" autocomplete="off" value="${S.f.v[k] ? fmt(S.f.v[k]) : ''}">`;
+const sel = (k, o) => `<select id="f-${k}" data-f="${k}">${o.map(([a, b]) => `<option value="${esc(a)}"${String(S.f.v[k] ?? '') === String(a) ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>`;
+const days = (k, o = '') => `<input id="f-${k}" data-f="${k}" type="date" value="${esc(S.f.v[k] ?? '')}" ${o}>`;
+const saveBtn = t => `<button data-act="x">Hủy</button><button class="p" data-act="save" id="sv">${t}</button>`;
+
+// Khoản vay
+const newLoan = () => { const b = S.banks[0] || {}; return { code: '', bank: S.banks.length === 1 ? b.id : '', type: 'xe', start: S.now, due: '', principal: 0, rate: '', basis: 365, intMode: 'monthly', intDay: S.banks.length === 1 ? b.intDay || 25 : 25, mode: 'bullet', schedule: [], rates: [], cars: [{ id: uid(), vin: '', model: '', color: '', amount: 0 }], fees: [], rs: '', bankGroup: '', note: '', past: '', intFrom: '', check: {} }; };
+const toV = l => ({ ...newLoan(), ...structuredClone({ code: l.code, bank: l.bank, type: l.type, start: l.start, due: l.due, principal: l.principal, basis: l.basis, intMode: l.intMode, intDay: l.intDay, mode: l.mode, schedule: l.schedule || [], rs: l.rs || '', bankGroup: l.bankGroup || '', note: l.note || '', intFrom: l.intFrom || '', check: l.check || {} }), rate: dec(l.rate, 4), rates: (l.rates || []).map(r => ({ from: r.from, rate: dec(r.rate, 4) })), cars: C.liveCars(l), fees: C.liveFees(l) });
+const buildLoan = () => {
+  const v = S.f.v, cars = {}; v.cars.forEach((c, i) => cars[c.id] = { vin: (c.vin || '').trim().toUpperCase(), model: (c.model || '').trim(), color: (c.color || '').trim(), amount: c.amount || 0, sold: c.sold || '', removed: false, n: i });
+  const old = S.f.id && S.loans.find(l => l.id === S.f.id);
+  if (old) for (const id in old.cars || {}) if (!cars[id]) cars[id] = { ...old.cars[id], removed: true };
+  const fees = {}; v.fees.forEach(x => fees[x.id] = { type: x.type, date: x.date, amount: x.amount || 0, note: (x.note || '').trim(), removed: false });
+  if (old) for (const id in old.fees || {}) if (!fees[id]) fees[id] = { ...old.fees[id], removed: true };
+  return { code: v.code.trim(), bank: v.bank, type: v.type, start: v.start, due: v.due, principal: v.principal || 0, rate: pct(v.rate), basis: +v.basis, intMode: v.intMode, intDay: +v.intDay, mode: v.mode, schedule: v.mode === 'schedule' ? v.schedule.map(s => ({ date: s.date, amount: s.amount || 0 })).sort((a, b) => a.date < b.date ? -1 : 1) : [], rates: v.rates.map(r => ({ from: r.from, rate: pct(r.rate) })), cars, fees, rs: v.rs, bankGroup: +v.bankGroup || 0, note: v.note.trim(), intFrom: v.intFrom || '', check: { ...v.check } };
+};
+const dLoan = () => { const v = S.f.v, e = S.f.id; return shell(e ? 'Sửa khoản vay' : 'Thêm khoản vay', `<div class="g">
+${F('code', 'Số khế ước nhận nợ', inp('code', 'autocomplete="off"'))}${F('bank', 'Ngân hàng', sel('bank', [['', 'Chọn ngân hàng'], ...S.banks.map(b => [b.id, b.name])]))}
+${F('type', 'Loại vay', sel('type', Object.entries(TYPE)))}${F('principal', 'Số tiền giải ngân (đ)', mon('principal'))}
+${F('start', 'Ngày giải ngân', days('start'))}<div><label><span>Ngày đến hạn</span>${days('due')}</label><small class="ec" data-e="due"></small><div class="bar" style="margin:4px 0 0;gap:6px">${[3, 4, 6, 12].map(n => `<button type="button" class="s" data-act="term" data-n="${n}">${n} tháng</button>`).join('')}</div></div>
+${F('rate', 'Lãi suất (%/năm)', inp('rate', 'inputmode="decimal" autocomplete="off" placeholder="7,5"'))}${F('basis', 'Cơ sở tính lãi', sel('basis', [[365, '365 ngày/năm'], [360, '360 ngày/năm']]))}
+${F('intMode', 'Trả lãi', sel('intMode', [['monthly', 'Hằng tháng'], ['quarterly', 'Ba tháng một lần'], ['end', 'Một lần khi đến hạn'], ['none', 'Chưa rõ, chưa nhắc lãi']]))}${v.intMode === 'end' || v.intMode === 'none' ? '<div></div>' : F('intDay', 'Ngày trả lãi trong tháng', inp('intDay', 'inputmode="numeric"'))}
+${F('mode', 'Trả gốc', sel('mode', [['bullet', 'Một lần khi đến hạn'], ['schedule', 'Nhiều kỳ theo lịch']]))}${F('intFrom', 'Lãi đã trả đến ngày (bỏ trống nếu chưa trả kỳ nào)', days('intFrom'))}</div>
+${Object.values(v.check).some(Boolean) ? `<div class="note"><b>Thông tin chưa chắc chắn. Đánh dấu khi đã đối chiếu với ngân hàng.</b>${Object.entries(v.check).filter(([, t]) => t).map(([k, t]) => `<label class="ck"><input type="checkbox" id="f-q${k}" data-q="${k}"><span>${esc(t)}</span></label>`).join('')}</div>` : ''}
+${v.mode === 'schedule' ? `<h3>Lịch trả gốc</h3>${v.schedule.map((s, i) => `<div class="row d"><label><span>Ngày trả</span><input type="date" id="f-s${i}d" data-a="schedule" data-i="${i}" data-f="date" value="${esc(s.date)}"></label><label><span>Số tiền gốc (đ)</span><input id="f-s${i}a" data-a="schedule" data-i="${i}" data-f="amount" data-m inputmode="numeric" value="${s.amount ? fmt(s.amount) : ''}"></label><button class="s" data-act="rm" data-a="schedule" data-i="${i}">Bỏ</button></div>`).join('')}<div class="bar" style="margin-top:8px"><button class="s" data-act="add" data-a="schedule">Thêm kỳ</button><button class="s" data-act="even">Chia đều hằng tháng đến hạn</button></div>` : ''}
+<h3>Xe giải ngân trong khế ước</h3>${v.cars.map((c, i) => `<div class="row c">${[['vin', 'Số xe (số khung)'], ['model', 'Dòng xe'], ['color', 'Màu']].map(([k, t]) => `<label><span>${t}</span><input id="f-c${i}${k}" data-a="cars" data-i="${i}" data-f="${k}" value="${esc(c[k])}" autocomplete="off"></label>`).join('')}<label><span>Tiền vay (đ)</span><input id="f-c${i}amt" data-a="cars" data-i="${i}" data-f="amount" data-m inputmode="numeric" value="${c.amount ? fmt(c.amount) : ''}"></label><button class="s" data-act="rm" data-a="cars" data-i="${i}">Bỏ</button></div>`).join('')}<div class="bar" style="margin-top:8px"><button class="s" data-act="add" data-a="cars">Thêm xe</button>${v.cars.length ? '<button class="s" data-act="sumcars">Lấy tổng tiền xe làm số giải ngân</button>' : ''}</div>
+<h3>Phí phát sinh, phí UPAS</h3>${v.fees.map((x, i) => `<div class="row c"><label><span>Loại phí</span><select id="f-p${i}t" data-a="fees" data-i="${i}" data-f="type">${Object.entries(FEE).map(([k, t]) => `<option value="${k}"${x.type === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label><label><span>Ngày thu</span><input type="date" id="f-p${i}d" data-a="fees" data-i="${i}" data-f="date" value="${esc(x.date)}"></label><label><span>Ghi chú</span><input id="f-p${i}n" data-a="fees" data-i="${i}" data-f="note" value="${esc(x.note)}"></label><label><span>Số tiền (đ)</span><input id="f-p${i}a" data-a="fees" data-i="${i}" data-f="amount" data-m inputmode="numeric" value="${x.amount ? fmt(x.amount) : ''}"></label><button class="s" data-act="rm" data-a="fees" data-i="${i}">Bỏ</button></div>`).join('')}<div class="bar" style="margin-top:8px"><button class="s" data-act="add" data-a="fees">Thêm phí</button></div>
+<details${v.rates.length || v.rs || v.bankGroup || v.note ? ' open' : ''}><summary style="cursor:pointer;min-height:44px;padding-top:10px;font-weight:600">Lãi suất thả nổi, cơ cấu nợ, ghi chú</summary>
+${v.rates.map((r, i) => `<div class="row d"><label><span>Áp dụng từ ngày</span><input type="date" id="f-r${i}d" data-a="rates" data-i="${i}" data-f="from" value="${esc(r.from)}"></label><label><span>Lãi suất mới (%/năm)</span><input id="f-r${i}r" data-a="rates" data-i="${i}" data-f="rate" inputmode="decimal" value="${esc(r.rate)}"></label><button class="s" data-act="rm" data-a="rates" data-i="${i}">Bỏ</button></div>`).join('')}<div class="bar" style="margin:8px 0 14px"><button class="s" data-act="add" data-a="rates">Thêm lần đổi lãi suất</button></div>
+<div class="g">${F('rs', 'Nợ đã cơ cấu lại', sel('rs', Object.entries(RS).sort((a, b) => a[0] === '' ? -1 : b[0] === '' ? 1 : 'AB23'.indexOf(a[0]) - 'AB23'.indexOf(b[0]))))}${F('bankGroup', 'Nhóm nợ ngân hàng hoặc CIC đã báo', sel('bankGroup', [['', 'Chưa có thông báo'], ...[1, 2, 3, 4, 5].map(n => [n, 'Nhóm ' + n])]))}<label class="w"><span>Ghi chú</span><textarea id="f-note" data-f="note" rows="2">${esc(v.note)}</textarea></label></div></details>
+<div id="past"></div><div id="pv"></div><div id="er" role="alert"></div>`, saveBtn(e ? 'Lưu thay đổi' : 'Lưu khoản vay')); };
+
+const pastPays = L => { // các kỳ đến hạn trước hôm nay, ghi trả đúng hạn
+  const out = {}; let loan = { ...L, payments: {} }, i = 0;
+  for (const it of C.installments(L)) if (it.date < S.now) out['p0g' + i++] = { date: it.date, principal: it.amount, interest: {}, penalty: 0, cars: [], note: 'Số liệu đầu kỳ', at: '0' };
+  loan.payments = { ...out };
+  for (const o of C.calc(loan, S.now, S.opt).obs) if (o.kind === 'l' && o.due < S.now) out['p0l' + i++] = { date: o.due, principal: 0, interest: { [o.start]: { amt: o.amount, full: true } }, penalty: 0, cars: [], note: 'Số liệu đầu kỳ', at: '0' };
+  return out;
+};
+const loanIssues = () => {
+  const L = buildLoan(), old = S.f.id && S.L.find(l => l.id === S.f.id), er = C.checkLoan(L, S.loans.filter(l => !l.deleted), S.f.id), wa = [];
+  // Khoản nhập từ file còn thiếu số xe: cho lưu phần đã có, kèm cảnh báo
+  if (old && C.liveCars(old).some(c => !c.vin) || old && !C.liveCars(old).length) for (const t of [...er]) if (/chưa nhập số xe|ít nhất một số xe|chưa có số tiền vay|^Tổng tiền vay các xe/.test(t)) { er.splice(er.indexOf(t), 1); wa.push(t); }
+  let c = null, past = 0;
+  if (!er.length) {
+    const full = { ...L, payments: old?.payments || {} }; c = C.calc(full, S.now, S.opt);
+    if (old) {
+      if (c.balance < 0) er.push(`Số tiền giải ngân nhỏ hơn số gốc đã trả ${fmt(c.paid)} đ.`);
+      if (c.orphans.length) er.push('Thay đổi này làm lệch các kỳ lãi đã ghi trả. Hủy phiếu trả lãi liên quan trước, rồi sửa lại.');
+      for (const id of old.c.paidCars) if (L.cars[id]?.removed) er.push(`Xe ${L.cars[id].vin} đã ghi trả nợ, không bỏ được.`);
+    } else { past = c.obs.filter(o => o.due < S.now).length; if (past && !S.f.v.past) er.push('Chọn tình trạng các kỳ đã đến hạn trước hôm nay.'); if (past && S.f.v.past === 'ok') c = C.calc({ ...L, payments: pastPays(L) }, S.now, S.opt); }
+    const b = S.banks.find(x => x.id === L.bank), u = S.L.filter(l => l.bank === L.bank && l.id !== S.f.id).reduce((t, l) => t + l.c.balance, 0);
+    if (b?.limit && u + c.balance > b.limit) wa.push(`Vượt hạn mức ${b.name} ${fmt(u + c.balance - b.limit)} đ.`);
+    if (b?.asset && u + c.balance > b.asset) wa.push(`Vượt giá trị tài sản bảo đảm tại ${b.name} ${fmt(u + c.balance - b.asset)} đ.`);
+    if (b?.expiry && L.start > b.expiry) wa.push(`Hạn mức ${b.name} đã hết hạn từ ${vn(b.expiry)}.`);
+    if (L.start > S.now) wa.push('Ngày giải ngân nằm trong tương lai.');
+    if (L.rate < 2 || L.rate > 18) wa.push(`Lãi suất ${dec(L.rate, 4)}%/năm khác thường.`);
+    if (L.type !== 'tdh' && !c.short) wa.push('Thời hạn trên 12 tháng nhưng loại vay là ngắn hạn.');
+    if (L.principal < 1e6) wa.push(`Số tiền giải ngân chỉ ${fmt(L.principal)} đ.`);
+    for (const x of C.liveCars(L)) if (x.vin && !/^[A-HJ-NPR-Z0-9]{17}$/.test(x.vin)) wa.push(`Số xe ${x.vin} không đủ 17 ký tự chuẩn (không có chữ I, O, Q).`);
+  }
+  for (const d of er.length ? [] : C.dups([...S.L.filter(l => l.id !== S.f.id), { ...L, id: '_', payments: old?.payments || {} }])) if (!d.hard && d.loans.some(l => l.id === '_')) wa.push(`Xe ${d.key} từng vay ở khế ước ${d.loans.filter(l => l.id !== '_').map(l => l.code).join(', ')} và đã trả nợ.`);
+  const a = er.length ? null : C.around({ ...L, id: S.f.id || '_', created: old?.created || '~' }, S.L);
+  return { L, er, wa, c, past, a };
+};
+
+// Trả nợ
+const payLoan = () => S.L.find(l => l.id === S.f.v.loan);
+const openPay = (id, key, car) => {
+  const l = S.L.find(x => x.id === id); if (!l) return;
+  const v = { loan: id, date: S.now, principal: 0, cars: [], int: {}, penalty: 0, note: '' }, o = l.c.open.find(x => x.key === key);
+  if (car) { v.cars = [car]; v.principal = Math.min(l.c.balance, l.cars[car].amount); }
+  if (o?.kind === 'g') { v.principal = o.left; if (o.left === l.c.balance) v.cars = C.liveCars(l).filter(c => !l.c.paidCars.has(c.id)).map(c => c.id); }
+  if (o?.kind === 'l') v.int[o.start] = { on: true };
+  open({ type: 'pay', pid: uid(), v });
+};
+const periods = () => { // kỳ lãi còn nợ, tính lại theo số gốc đang nhập
+  const l = payLoan(), v = S.f.v, ok = C.validDate(v.date) && v.date <= S.now;
+  const c = C.calc({ ...l, payments: { ...l.payments, _d: { date: ok ? v.date : S.now, principal: Math.min(v.principal || 0, l.c.balance), at: '~' } } }, S.now, S.opt), end = c.balance <= 0;
+  const r = c.open.filter(o => o.kind === 'l' && (end || o.inDays <= 45 || v.int[o.start]?.on));
+  for (const k in v.int) if (!r.some(o => o.start === k)) delete v.int[k];
+  for (const o of r) { const x = v.int[o.start] ||= { on: false }; if (end && !x.tick) x.on = true; if (!x.touched) x.amt = o.left; if (x.full === undefined) x.full = true; }
+  return { r, end, c };
+};
+const intRows = () => { const { r } = periods(), v = S.f.v; return r.map(o => { const x = v.int[o.start]; return `<div class="row i"><label class="ck"><input type="checkbox" id="f-i${o.start}" data-int="${o.start}" data-k="on"${x.on ? ' checked' : ''}><span>Lãi ${vn(o.start)} – ${vn(o.due)}<small class="sm">app tính ${fmt(o.left)} đ${o.days ? `, quá hạn ${o.days} ngày` : ''}</small></span></label><label><span>Ngân hàng thu (đ)</span><input id="f-a${o.start}" data-int="${o.start}" data-k="amt" data-m inputmode="numeric" value="${x.amt ? fmt(x.amt) : ''}"${x.on ? '' : ' disabled'}></label><label class="ck"><input type="checkbox" id="f-u${o.start}" data-int="${o.start}" data-k="full"${x.full ? ' checked' : ''}${x.on ? '' : ' disabled'}><span>Đã đủ kỳ này</span></label></div>`; }).join('') || '<p class="sm">Không có kỳ lãi nào chưa trả.</p>'; };
+const dPay = () => { const l = payLoan(), cars = C.liveCars(l).filter(c => !l.c.paidCars.has(c.id)); return shell(`Ghi trả nợ, ${esc(l.code)}`, `<p style="margin-top:0">${esc(bankName(l.bank))}. Dư nợ gốc <b>${fmt(l.c.balance)} đ</b>. Chỉ ghi khi ngân hàng đã thu tiền, theo số trên giấy báo nợ.</p>
+<div class="g">${F('date', 'Ngày ngân hàng thu', days('date', `max="${S.now}"`))}<div><label><span>Gốc đã trả (đ)</span>${mon('principal')}</label><small class="ec" data-e="principal"></small>${l.c.balance > 0 ? '<button type="button" class="s" data-act="allp">Trả hết gốc</button>' : ''}</div></div>
+${cars.length && l.c.balance > 0 ? `<h3>Trả cho xe</h3>${cars.map(c => `<label class="ck"><input type="checkbox" id="f-k${esc(c.id)}" data-car="${esc(c.id)}"${S.f.v.cars.includes(c.id) ? ' checked' : ''}><span>${esc(c.vin || 'Chưa có số xe')} ${esc(c.model)}${c.amount ? `, ${fmt(c.amount)} đ` : ''}</span></label>`).join('')}` : ''}
+<h3>Lãi đã trả</h3><div id="ints">${intRows()}</div><div class="g" style="margin-top:16px">${F('penalty', 'Phạt, phí (đ, nếu có)', mon('penalty'))}${F('note', 'Số chứng từ, ghi chú', inp('note'))}</div><div id="pv"></div><div id="er" role="alert"></div>`, saveBtn('Ghi nhận đã trả')); };
+const buildPay = () => { const v = S.f.v, interest = {}; for (const k in v.int) if (v.int[k].on) interest[k] = { amt: v.int[k].amt || 0, full: !!v.int[k].full }; return { date: v.date, principal: v.principal || 0, interest, penalty: v.penalty || 0, cars: [...v.cars], note: v.note.trim(), at: new Date().toISOString() }; };
+const payIssues = () => {
+  const l = payLoan(), p = buildPay(), er = C.checkPay(l, p, S.now), wa = []; let c = null;
+  for (const k in p.interest) if (!p.interest[k].amt) er.push(`Chưa nhập số tiền lãi kỳ từ ${vn(k)}.`);
+  if (l.payments?.[S.f.pid]) er.push('Phiếu này đã được ghi.');
+  if (!er.length) {
+    c = C.calc({ ...l, payments: { ...l.payments, _d: p } }, S.now, S.opt);
+    for (const o of periods().r) { const x = p.interest[o.start]; if (x?.full && Math.abs(x.amt - o.left) > Math.max(1000, o.left * .01)) wa.push(`Lãi kỳ từ ${vn(o.start)} lệch ${fmt(Math.abs(x.amt - o.left))} đ so với app tính. Đối chiếu giấy báo và lãi suất.`); }
+    const cs = p.cars.reduce((t, id) => t + l.cars[id].amount, 0); if (p.cars.length && p.principal < cs) wa.push(`Gốc trả ít hơn tiền vay của xe đã chọn ${fmt(cs - p.principal)} đ.`);
+    if (p.principal && !p.cars.length && c.balance > 0 && C.liveCars(l).length) wa.push('Trả gốc nhưng chưa chọn xe nào.');
+    if (C.diff(p.date, S.now) > 7) wa.push(`Ngày thu lùi ${C.diff(p.date, S.now)} ngày so với hôm nay.`);
+    if (l.c.penalty > 0 && p.principal && !p.penalty) wa.push(`Gốc trả trễ hạn, tiền phạt ước khoảng ${fmt(l.c.penalty)} đ nhưng chưa ghi phạt.`);
+  }
+  return { p, er, wa, c, l };
+};
+
+// Ngân hàng
+const dBank = () => shell(S.f.id ? 'Sửa ngân hàng' : 'Thêm ngân hàng', `<div class="g">${F('name', 'Tên ngân hàng, chi nhánh', inp('name', 'placeholder="BIDV Nghệ An"'))}${F('limit', 'Hạn mức tín dụng (đ, bỏ trống nếu không có)', mon('limit'))}${F('asset', 'Tài sản bảo đảm định giá (đ, nếu có)', mon('asset'))}${F('expiry', 'Ngày hết hạn hạn mức', days('expiry'))}${F('intDay', 'Ngày trả lãi hằng tháng', inp('intDay', 'inputmode="numeric"'))}<label class="w"><span>Ghi chú, cán bộ phụ trách</span><textarea id="f-note" data-f="note" rows="2">${esc(S.f.v.note)}</textarea></label></div><div id="er" role="alert"></div>`, (S.f.id && !S.loans.some(l => l.bank === S.f.id) ? '<button data-act="delbank" style="margin-right:auto">Xóa</button>' : '') + saveBtn('Lưu ngân hàng'));
+const bankIssues = () => { const v = S.f.v, er = [], d = +v.intDay; if (!v.name.trim()) er.push('Chưa nhập tên ngân hàng.'); if (S.banks.some(b => b.id !== S.f.id && b.name.trim().toLowerCase() === v.name.trim().toLowerCase())) er.push('Ngân hàng này đã có.'); if (!(Number.isInteger(d) && d >= 1 && d <= 31)) er.push('Ngày trả lãi phải từ 1 đến 31.'); if (v.expiry && !C.validDate(v.expiry)) er.push('Ngày hết hạn không hợp lệ.'); return { er, wa: [] }; };
+
+// Đăng nhập
+const tokUrl = (name, perm) => `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent(name)}&contents=${perm}&expires_in=365`;
+const dLogin = () => shell('Đăng nhập', `<p style="margin-top:0">Dán mã truy cập bạn được cấp. Không đưa mã này cho người khác.</p><label><span>Mã truy cập</span><input id="f-tok" type="password" autocomplete="current-password" placeholder="github_pat_…"></label><label class="ck"><input type="checkbox" id="f-keep"><span>Nhớ trên máy này. Chỉ chọn nếu là máy riêng của bạn.</span></label><div id="er" role="alert"></div><p class="sm">Chưa có mã thì hỏi người quản lý dữ liệu.</p><details><summary style="cursor:pointer;min-height:44px;padding-top:10px;font-weight:600">Tôi là chủ kho dữ liệu, cần tạo mã sửa</summary>${tokSteps('Sua khoan vay', 'write')}</details>`, '<button data-act="x">Hủy</button><button class="p" data-act="dologin" id="sv">Đăng nhập</button>');
+const tokSteps = (name, perm) => { const r = S.store.repo; return r ? `<ol><li>Mở <a href="${esc(tokUrl(name, perm))}" target="_blank" rel="noopener">trang tạo mã của GitHub</a> bằng tài khoản ${esc(r.owner)}.</li><li>Mục Repository access chọn Only select repositories, rồi chỉ chọn <b>${esc(r.repo)}</b>.</li><li>Mục Permissions kiểm tra Contents là <b>${perm === 'write' ? 'Read and write' : 'Read-only'}</b>.</li><li>Bấm Generate token rồi sao chép mã.</li></ol>` : ''; };
+
+// Chi tiết
+const dDetail = () => { const l = S.L.find(x => x.id === S.f.id); if (!l) return shell('Khoản vay', '<p>Khoản vay đã bị xóa.</p>'); const c = l.c, pays = Object.entries(l.payments || {}).sort((a, b) => a[1].date < b[1].date ? 1 : -1), cars = carList().filter(x => x.l.id === l.id);
+  return shell(esc(l.code), `${!c.closed && C.gaps(l).length ? `<div class="note e"><b>Cần bổ sung</b><ul>${C.gaps(l).map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}${c.days ? `<p class="note e"><b>Quá hạn ${c.days} ngày, ${fmt(c.overdue)} đ.</b> ${c.jump ? `Chưa trả thì lên nhóm ${c.jump.group} vào ${wd(c.jump.date)}.` : ''}${c.penalty ? ` Phạt trên gốc ước đến hôm nay ${fmt(c.penalty)} đ.` : ''}</p>` : ''}<div class="g" style="gap:0 34px"><dl><dt>Ngân hàng</dt><dd>${esc(bankName(l.bank))}</dd><dt>Loại vay</dt><dd>${TYPE[l.type] || ''}</dd><dt>Dư nợ trước vay</dt><dd>${fmt(l.a.before)} đ</dd><dt>Đã giải ngân</dt><dd>${fmt(l.principal)} đ</dd><dt>Dư nợ sau vay</dt><dd>${fmt(l.a.after)} đ</dd><dt>Gốc còn nợ</dt><dd><b>${fmt(c.balance)} đ</b></dd><dt>Lãi suất</dt><dd>${l.check?.rate ? 'Chưa rõ' : `${dec(C.rateAt(l, S.now), 4)}%/năm, ${l.basis} ngày`}</dd></dl><dl><dt>Ngày giải ngân</dt><dd>${startText(l)}</dd><dt>Kỳ hạn</dt><dd>${l.check?.due || l.check?.start ? 'Chưa rõ' : C.term(l.start, l.due)}</dd><dt>Đến hạn</dt><dd>${dueText(l)}</dd><dt>Nhóm nợ</dt><dd>${tag(c.group)}</dd><dt>Căn cứ</dt><dd>${esc(c.why)}</dd><dt>Trễ nhất từng có</dt><dd>${c.maxLate ? c.maxLate + ' ngày' : 'Chưa trễ'}</dd></dl></div>${l.note ? `<p>${esc(l.note)}</p>` : ''}
+<h3>Các kỳ trả</h3><table class="stack"><thead><tr><th>Đến hạn</th><th>Khoản</th><th class="r">Phải trả (đ)</th><th class="r">Còn lại (đ)</th><th>Tình trạng</th></tr></thead><tbody>${c.obs.map(o => `<tr><td>${vn(o.due)}${o.off && o.left ? `<small>${o.off}, trả chậm nhất ${vn(o.safe)}</small>` : ''}</td><td>${obText(o)}</td><td class="r">${fmt(o.amount)}</td><td class="r">${fmt(o.left)}</td><td>${o.left ? inText(o) : `Đã trả ${vn(o.settled)}${o.late ? `<small class="bad">trễ ${o.late} ngày</small>` : ''}`}</td></tr>`).join('')}</tbody></table>
+${cars.length ? `<h3>Xe</h3><table class="stack"><thead><tr><th>Số xe</th><th>Dòng xe</th><th class="r">Tiền vay (đ)</th><th>Tình trạng</th></tr></thead><tbody>${cars.map(x => `<tr><td style="overflow-wrap:anywhere">${x.vin ? esc(x.vin) : '<span class="bad">Chưa có số xe</span>'}</td><td>${esc(x.model)} ${esc(x.color)}</td><td class="r">${x.amount ? fmt(x.amount) : 'Chưa rõ'}</td><td class="${x.st === 'sold' ? 'bad' : ''}">${CST[x.st]}</td></tr>`).join('')}</tbody></table>` : ''}
+${C.liveFees(l).length ? `<h3>Phí phát sinh</h3><table class="stack"><thead><tr><th>Ngày</th><th>Loại phí</th><th>Ghi chú</th><th class="r">Số tiền (đ)</th></tr></thead><tbody>${C.liveFees(l).map(f => `<tr><td>${vn(f.date)}</td><td>${FEE[f.type] || 'Phí khác'}</td><td>${esc(f.note)}</td><td class="r">${fmt(f.amount)}</td></tr>`).join('')}<tr><td><b>Cộng</b></td><td></td><td></td><td class="r"><b>${fmt(C.liveFees(l).reduce((t, f) => t + f.amount, 0))}</b></td></tr></tbody></table>` : ''}
+<h3>Phiếu trả nợ</h3>${pays.length ? `<table class="stack"><thead><tr><th>Ngày</th><th class="r">Gốc (đ)</th><th class="r">Lãi (đ)</th><th class="r">Phạt (đ)</th><th>Ghi chú</th><th></th></tr></thead><tbody>${pays.map(([id, p]) => `<tr${p.void ? ' style="text-decoration:line-through;opacity:.6"' : ''}><td>${vn(p.date)}</td><td class="r">${fmt(p.principal || 0)}</td><td class="r">${fmt(Object.values(p.interest || {}).reduce((t, x) => t + x.amt, 0))}</td><td class="r">${fmt(p.penalty || 0)}</td><td>${esc(p.note)}</td><td class="r">${p.void ? 'Đã hủy' : `<button class="s" data-act="void" data-p="${esc(id)}">${S.f.ask === id ? 'Chắc chắn hủy' : 'Hủy phiếu'}</button>`}</td></tr>`).join('')}</tbody></table>` : '<p class="sm">Chưa ghi trả lần nào.</p>'}`,
+  `<button data-act="del" style="margin-right:auto">${S.f.ask === 'del' ? 'Chắc chắn xóa' : 'Xóa'}</button><button data-act="edit">Sửa, thêm phí</button>${c.closed ? '' : `<button class="p" data-act="pay" data-id="${esc(l.id)}" data-k="${esc(c.next?.key || '')}">Ghi trả nợ</button>`}`); };
+
+const list = (h, a, cls = '') => a.length ? `<div class="note ${cls}"><b>${h}</b><ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
+const issues = () => ({ loan: loanIssues, pay: payIssues, bank: bankIssues }[S.f.type]());
+const refresh = () => {
+  const f = S.f; if (!f || f.type === 'detail' || f.type === 'login') return;
+  const v = f.v, e = (k, t) => { const x = dlg.querySelector(`[data-e="${k}"]`); if (x) x.textContent = t; }, x = issues();
+  for (const k of ['principal', 'limit', 'penalty', 'asset']) e(k, v[k] ? short(v[k]) : '');
+  for (const k of ['start', 'due', 'date', 'expiry', 'intFrom']) e(k, C.validDate(v[k]) ? wd(v[k]) : '');
+  if (f.type === 'loan') {
+    if (C.validDate(v.due)) { const s = C.safeDate(v.due, S.opt.holidays); if (s !== v.due) e('due', `${wd(v.due)}. Ngân hàng nghỉ, trả chậm nhất ${wd(s)}`); }
+    const ps = $('#past'), n = x.past; if (n && !ps.innerHTML) ps.innerHTML = `<div class="note"><b>Khoản vay đã có kỳ đến hạn trước hôm nay. Tình trạng các kỳ đó?</b>${[['ok', 'Đã trả đủ, đúng hạn'], ['no', 'Chưa trả hoặc trả trễ, tôi sẽ ghi từng kỳ']].map(([k, t]) => `<label class="ck"><input type="radio" name="past" id="f-past-${k}" data-f="past" value="${k}"${v.past === k ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>`; else if (!n && !x.er.length) ps.innerHTML = '';
+    $('#pv').innerHTML = x.c ? `<div class="pan" style="background:var(--bg);padding:12px 16px;margin:12px 0"><b>Kiểm tra trước khi lưu</b><dl><dt>Dư nợ trước vay</dt><dd>${fmt(x.a.before)} đ</dd><dt>Giải ngân</dt><dd>${fmt(x.L.principal)} đ</dd><dt>Dư nợ sau vay</dt><dd><b>${fmt(x.a.after)} đ</b></dd><dt>Kỳ hạn</dt><dd>${C.term(x.L.start, x.L.due)} (${C.diff(x.L.start, x.L.due)} ngày), ${x.c.short ? 'ngắn hạn' : 'trung, dài hạn'}</dd>${x.c.next ? `<dt>Kỳ phải trả đầu tiên</dt><dd>${wd(x.c.next.safe)}, ${x.c.next.kind === 'g' ? 'gốc' : 'lãi'} ${fmt(x.c.next.left)} đ</dd>` : ''}<dt>Tổng lãi tạm tính</dt><dd>${fmt(x.c.obs.filter(o => o.kind === 'l').reduce((t, o) => t + o.amount, 0))} đ</dd><dt>Nhóm nợ</dt><dd>${tag(x.c.group)} ${esc(x.c.why)}</dd></dl></div>` : '';
+  }
+  if (f.type === 'pay') $('#pv').innerHTML = x.c ? `<div class="pan" style="background:var(--bg);padding:12px 16px;margin:12px 0"><b>Sau khi ghi</b><dl><dt>Tổng ngân hàng thu</dt><dd><b>${fmt(x.p.principal + x.p.penalty + Object.values(x.p.interest).reduce((t, i) => t + i.amt, 0))} đ</b></dd><dt>Dư nợ gốc còn</dt><dd>${fmt(x.c.balance)} đ</dd><dt>Tình trạng</dt><dd>${x.c.closed ? 'Tất toán' : x.c.days ? `<span class="bad">Vẫn quá hạn ${x.c.days} ngày, còn thiếu ${fmt(x.c.overdue)} đ</span>` : x.c.next ? `Kỳ tới ${vn(x.c.next.due)}, ${fmt(x.c.next.left)} đ` : ''}</dd><dt>Nhóm nợ</dt><dd>${tag(x.c.group)}</dd></dl></div>` : '';
+  const key = x.wa.join('|'); if (f.ackKey !== key) f.ack = false; f.ackKey = key;
+  $('#er').innerHTML = (f.tried ? list('Chưa lưu được:', x.er, 'e') : '') + (!x.er.length && x.wa.length ? list('Cần kiểm tra lại:', x.wa).replace(/<\/div>$/, `<label class="ck"><input type="checkbox" id="f-ack"${f.ack ? ' checked' : ''}><span>Tôi đã đối chiếu, vẫn lưu</span></label></div>`) : '');
+};
+
+// ---------- Lưu ----------
+const busy = async (f, done) => { if (S.busy) return; S.busy = true; const b = $('#sv'); if (b) { b.disabled = true; b.textContent = S.f?.type === 'login' ? 'Đang kiểm tra…' : 'Đang lưu…'; }
+  try { if (!S.store) throw {}; await f(); done?.(); } catch (e) { const t = errText(e); if (dlg.open && $('#er')) $('#er').innerHTML = list(S.f?.type === 'login' ? 'Chưa đăng nhập được:' : 'Chưa lưu:', [t], 'e'); else toast(t); } finally { S.busy = false; const x = $('#sv'); if (x && x === b) { x.disabled = false; x.textContent = S.f?.type === 'login' ? 'Đăng nhập' : 'Lưu'; } } };
+const save = () => {
+  const f = S.f; f.tried = true; const x = issues(); refresh();
+  if (x.er.length || (x.wa.length && !f.ack)) { $('#er').scrollIntoView({ block: 'center' }); return; }
+  if (f.type === 'bank') { const v = f.v, id = f.id || (f.nid ||= uid()); return busy(() => S.store.put('banks/' + id, { name: v.name.trim(), limit: v.limit || 0, asset: v.asset || 0, expiry: v.expiry || '', intDay: +v.intDay, note: v.note.trim() }), () => { close(); toast('Đã lưu ngân hàng.'); }); }
+  if (f.type === 'pay') { const { p, l, c } = x, it = Object.values(p.interest).reduce((t, i) => t + i.amt, 0); return busy(() => S.store.patch('loans/' + l.id, { payments: { [f.pid]: p }, ...logOf(`Ghi trả ngày ${vn(p.date)}: gốc ${fmt(p.principal)} đ, lãi ${fmt(it)} đ${p.penalty ? `, phạt ${fmt(p.penalty)} đ` : ''}${c.closed ? '. Tất toán' : ''}`) }), () => { open({ type: 'detail', id: l.id }); toast(c.closed ? 'Khoản vay đã tất toán.' : 'Đã ghi nhận trả nợ.'); }); }
+  const L = x.L;
+  if (f.id) { const o = S.L.find(l => l.id === f.id), ch = [['code', 'số khế ước'], ['bank', 'ngân hàng', bankName], ['start', 'ngày giải ngân', vn], ['due', 'ngày đến hạn', vn], ['principal', 'số tiền', fmt], ['rate', 'lãi suất', n => dec(n, 4) + '%'], ['intDay', 'ngày trả lãi'], ['bankGroup', 'nhóm nợ báo']].filter(([k]) => (o[k] || 0) !== (L[k] || 0)).map(([k, t, g = String]) => `${t} ${g(o[k] ?? '')} → ${g(L[k])}`); return busy(() => S.store.patch('loans/' + f.id, { ...L, ...logOf('Sửa khoản vay' + (ch.length ? ': ' + ch.join('; ') : '')) }), () => { open({ type: 'detail', id: f.id }); toast('Đã lưu thay đổi.'); }); }
+  const id = f.nid ||= uid(); S.mine.add(id);
+  busy(() => S.store.put('loans/' + id, { ...L, payments: x.past && f.v.past === 'ok' ? pastPays(L) : {}, deleted: false, created: new Date().toISOString(), ...logOf(`Thêm khoản vay ${fmt(L.principal)} đ, đến hạn ${vn(L.due)}`) }), () => { close(); toast(`Đã thêm khoản vay ${L.code}, đến hạn ${vn(L.due)}.`, 'Tải lịch nhắc', () => ics(id)); });
+};
+
+let tt; const TO = $('#toast'), toast = (t, b, f) => { const x = TO; x.textContent = t; if (b) { const e = document.createElement('button'); e.className = 's'; e.textContent = b; e.onclick = () => { x.hidden = true; f(); }; x.append(e); } (dlg.open ? dlg : document.body).append(x); x.hidden = false; if (!calm) x.animate([{ opacity: 0, transform: 'translate(-50%,16px)' }, { opacity: 1, transform: 'translate(-50%,0)' }], { duration: 260, easing: 'cubic-bezier(.2,.9,.3,1.2)' }); clearTimeout(tt); tt = setTimeout(() => x.hidden = true, b ? 12000 : 5000); };
+dlg.addEventListener('close', () => document.body.append(TO));
+
+// ---------- Tải tệp ----------
+const file = (name, data) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: name.endsWith('.ics') ? 'text/calendar' : name.endsWith('.csv') ? 'text/csv' : 'application/json' })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast(`Đã tải ${name}.`); };
+const ics = id => {
+  const E = s => String(s).replace(/[\\;,]/g, '\\$&').replace(/\n/g, '\\n'), fold = s => s.match(/.{1,24}/gu).join('\r\n '), z = s => s.replace(/-/g, ''), st = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  const ev = openObs().filter(o => (!id || o.l.id === id)).map(o => { const t = `${o.days ? 'QUÁ HẠN: ' : ''}Trả ${o.kind === 'g' ? 'gốc' : 'lãi'} ${fmt(o.left)} đ, ${bankName(o.l.bank)}, ${o.l.code}`, d = o.safe < S.now ? S.now : o.safe; return ['BEGIN:VEVENT', `UID:${o.l.id}-${o.key}@khoan-vay`, 'DTSTAMP:' + st, 'DTSTART;VALUE=DATE:' + z(d), 'DTEND;VALUE=DATE:' + z(C.add(d, 1)), 'SUMMARY:' + E(t), 'DESCRIPTION:' + E(`Đến hạn ${wd(o.due)}. ${o.kind === 'l' ? 'Tiền lãi tạm tính.' : ''} Quá hạn từ 10 ngày là lên nhóm 2.`), ...['-P6DT16H', '-P2DT16H', '-PT16H', 'PT8H'].flatMap(a => ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + E(t), 'TRIGGER:' + a, 'END:VALARM']), 'END:VEVENT'].map(fold).join('\r\n'); });
+  if (!ev.length) return toast('Không có kỳ nào phải trả.');
+  file(`lich-tra-no-${S.now}.ics`, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Khoan vay//VI', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n') + '\r\n');
+};
+const csv = () => { const q = s => { s = String(s ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }; const r = [['Khế ước', 'Ngân hàng', 'Ngày giải ngân', 'Ngày đến hạn khế ước', 'Số xe', 'Kỳ hạn', 'Dư nợ trước vay', 'Đã giải ngân', 'Dư nợ sau vay', 'Phí', 'Gốc còn nợ', 'Lãi suất %', 'Nhóm nợ', 'Khoản', 'Đến hạn kỳ', 'Trả chậm nhất', 'Phải trả', 'Đã trả', 'Còn lại', 'Ngày trả đủ', 'Số ngày trễ', 'Cần bổ sung']]; for (const l of S.L) for (const o of l.c.obs) r.push([l.code, bankName(l.bank), vn(l.start), vn(l.due), C.liveCars(l).map(c => c.vin).join(', '), C.term(l.start, l.due), l.a.before, l.principal, l.a.after, feeSum(l), l.c.balance, dec(C.rateAt(l, S.now), 4), l.c.group || 'Tất toán', obText(o), vn(o.due), vn(o.safe), o.amount, o.paid, o.left, vn(o.settled), o.late, l.c.closed ? '' : C.gaps(l).join(' ')]); file(`ky-tra-no-${S.now}.csv`, '\ufeff' + r.map(x => x.map(q).join(';')).join('\r\n')); };
+
+// ---------- Sự kiện ----------
+const acts = {
+  login: () => open({ type: 'login' }),
+  dologin: () => { const t = $('#f-tok').value.trim(), k = $('#f-keep').checked; if (!t) return $('#f-tok').focus(); busy(() => S.store.login(t, k), () => { S.edit = S.store.can(); close(); render(); toast(S.edit ? 'Đã đăng nhập. Bạn được xem và sửa.' : 'Đã đăng nhập. Bạn được xem, không sửa.'); }); },
+  logout: () => { S.store.logout(); S.edit = false; S.err = ''; render(); toast('Đã đăng xuất.'); },
+  newloan() { if (!S.banks.length) { open({ type: 'bank', v: { name: '', limit: 0, expiry: '', intDay: 25, note: '' } }); return toast('Thêm ngân hàng trước, rồi nhập khoản vay.'); } open({ type: 'loan', v: newLoan() }); },
+  newbank: () => open({ type: 'bank', v: { name: '', limit: 0, expiry: '', intDay: 25, note: '' } }),
+  editbank: d => { const b = S.banks.find(x => x.id === d.id); open({ type: 'bank', id: b.id, v: { name: b.name, limit: b.limit, asset: b.asset || 0, expiry: b.expiry, intDay: b.intDay, note: b.note || '' } }); },
+  delbank: () => { if (!S.f.ask) { S.f.ask = 1; return toast('Bấm Xóa lần nữa để xóa ngân hàng này.'); } busy(() => S.store.del('banks/' + S.f.id), () => { close(); toast('Đã xóa ngân hàng.'); }); },
+  detail: d => open({ type: 'detail', id: d.id }), edit: () => { const l = S.L.find(x => x.id === S.f.id); open({ type: 'loan', id: l.id, v: toV(l) }); },
+  pay: d => openPay(d.id, d.k, d.c), x: () => { if (S.f.dirty && !S.f.sure) { S.f.sure = 1; toast('Còn dữ liệu chưa lưu. Bấm lần nữa để bỏ.'); } else close(); }, save,
+  term: d => { const v = S.f.v; if (C.validDate(v.start)) { v.due = C.addMonths(v.start, +d.n); S.f.dirty = 1; drawDlg(); } },
+  add: d => { const a = S.f.v[d.a]; a.push(d.a === 'cars' ? { id: uid(), vin: '', model: a.at(-1)?.model || '', color: '', amount: 0 } : d.a === 'fees' ? { id: uid(), type: 'upas', date: C.validDate(S.f.v.start) ? S.f.v.start : S.now, amount: 0, note: '' } : d.a === 'rates' ? { from: '', rate: '' } : { date: a.at(-1)?.date ? C.addMonths(a.at(-1).date, 1) : '', amount: a.at(-1)?.amount || 0 }); S.f.dirty = 1; drawDlg(); dlg.querySelector(`[data-a="${d.a}"][data-i="${a.length - 1}"]`)?.focus(); },
+  rm: d => { S.f.v[d.a].splice(+d.i, 1); S.f.dirty = 1; drawDlg(); },
+  sumcars: () => { S.f.v.principal = S.f.v.cars.reduce((t, c) => t + (c.amount || 0), 0); drawDlg(); },
+  even: () => { const v = S.f.v; if (!C.validDate(v.start) || !C.validDate(v.due) || !v.principal) return toast('Nhập ngày giải ngân, ngày đến hạn và số tiền trước.'); const ds = [], day = +v.due.slice(8); for (let i = 1; i < 480; i++) { const d = C.addMonths(v.start, i, day); if (d >= v.due) break; ds.push(d); } ds.push(v.due); const one = Math.floor(v.principal / ds.length / 1000) * 1000; v.schedule = ds.map((date, i) => ({ date, amount: i < ds.length - 1 ? one : v.principal - one * (ds.length - 1) })); drawDlg(); },
+  allp: () => { const l = payLoan(); S.f.v.principal = l.c.balance; S.f.v.cars = C.liveCars(l).filter(c => !l.c.paidCars.has(c.id)).map(c => c.id); S.f.dirty = 1; drawDlg(); },
+  void: d => { if (S.f.ask !== d.p) { S.f.ask = d.p; return drawDlg(); } const id = S.f.id, p = S.L.find(l => l.id === id).payments[d.p], t = C.calc({ ...S.L.find(l => l.id === id), payments: { ...S.L.find(l => l.id === id).payments, [d.p]: { ...p, void: true } } }, S.now, S.opt); S.f.ask = ''; if (t.orphans.length) return toast('Hủy các phiếu lãi liên quan trước.'); busy(() => S.store.patch('loans/' + id, { payments: { [d.p]: { void: true } }, ...logOf(`Hủy phiếu trả ngày ${vn(p.date)}, gốc ${fmt(p.principal || 0)} đ`) }), () => toast('Đã hủy phiếu, dư nợ tính lại.')); },
+  del: () => { if (S.f.ask !== 'del') { S.f.ask = 'del'; return drawDlg(); } const id = S.f.id; busy(() => S.store.patch('loans/' + id, { deleted: true, ...logOf('Xóa khoản vay') }), () => { close(); toast('Đã xóa khoản vay.', 'Hoàn tác', () => acts.undel({ id })); }); },
+  undel: d => { const l = S.loans.find(x => x.id === d.id), e = C.checkLoan(l, S.loans.filter(x => !x.deleted), l.id); if (e.length) return toast(e[0]); busy(() => S.store.patch('loans/' + d.id, { deleted: false, ...logOf('Khôi phục khoản vay') }), () => toast('Đã khôi phục.')); },
+  sold: d => { const l = S.L.find(x => x.id === d.id), c = l.cars[d.c]; busy(() => S.store.patch('loans/' + d.id, { cars: { [d.c]: { sold: c.sold ? '' : S.now } }, ...logOf(`${c.sold ? 'Bỏ đánh dấu bán' : 'Đánh dấu đã bán'} xe ${c.vin}`) }), () => toast(c.sold ? 'Đã bỏ đánh dấu bán.' : 'Đã đánh dấu bán. Nhớ trả nợ ngân hàng cho xe này.')); },
+  ics: () => ics(), csv, json: () => file(`du-lieu-khoan-vay-${S.now}.json`, JSON.stringify({ ngay: S.now, banks: S.banks, loans: S.loans, settings: S.set }, null, 1)),
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b) return; e.preventDefault(); const k = b.dataset.act; if (EDIT.has(k) && !S.edit) return toast('Tài khoản này chỉ được xem, không được sửa.'); acts[k](b.dataset); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'f-tok') acts.dologin(); });
+const money = el => { const n = el.value.slice(el.selectionStart).replace(/\D/g, '').length, v = digits(el.value); el.value = v ? fmt(v) : ''; let p = el.value.length, k = n; while (k && p) if (/\d/.test(el.value[--p])) k--; el.setSelectionRange(p, p); return v; };
+document.addEventListener('paste', e => { const el = e.target;
+  // Dán cả cột số xe từ Excel: tự điền lần lượt xuống các xe
+  if (el.dataset?.f === 'vin') { const r = e.clipboardData.getData('text').split(/[\r\n]+/).map(x => x.split('\t')[0].trim()).filter(Boolean); if (r.length < 2) return; e.preventDefault(); const a = S.f.v.cars, i = +el.dataset.i; r.forEach((x, j) => { a[i + j] ||= { id: uid(), vin: '', model: a[i].model, color: '', amount: a[i].amount }; a[i + j].vin = x; }); S.f.dirty = 1; drawDlg(); return toast(`Đã điền ${r.length} số xe.`); }
+  if (el.dataset?.m === undefined) return; e.preventDefault(); el.value = e.clipboardData.getData('text').trim().replace(/[.,]\d{1,2}(?=\D*$)/, ''); el.setSelectionRange(el.value.length, el.value.length); el.dispatchEvent(new Event('input', { bubbles: true })); });
+document.addEventListener('input', e => {
+  const t = e.target, d = t.dataset, f = S.f;
+  if (t.id === 'q') { S.q = t.value; return render(); } if (t.id === 'cq') { S.cq = t.value; return render(); }
+  if (!f || f.type === 'detail' || f.type === 'login' || !dlg.contains(t)) return;
+  if (t.id === 'f-ack') { f.ack = t.checked; return; }
+  f.dirty = 1; f.sure = 0; const val = d.m !== undefined ? money(t) : t.value;
+  if (d.car) { const v = f.v, l = payLoan(); v.cars = t.checked ? [...v.cars, d.car] : v.cars.filter(x => x !== d.car); v.principal = Math.min(l.c.balance, v.cars.reduce((s, id) => s + l.cars[id].amount, 0)); $('#f-principal').value = v.principal ? fmt(v.principal) : ''; $('#ints').innerHTML = intRows(); }
+  else if (d.q) { const o = S.loans.find(l => l.id === f.id); f.v.check[d.q] = t.checked ? '' : o.check[d.q]; }
+  else if (d.int) { const x = f.v.int[d.int]; if (d.k === 'amt') { x.amt = val; x.touched = 1; } else { x[d.k] = t.checked; if (d.k === 'on') { x.tick = 1; $('#ints').innerHTML = intRows(); document.getElementById(t.id)?.focus(); } } }
+  else if (d.a) f.v[d.a][+d.i][d.f] = val;
+  else if (d.f) { f.v[d.f] = val; if (f.type === 'pay' && (d.f === 'principal' || d.f === 'date')) $('#ints').innerHTML = intRows();
+    if (f.type === 'loan' && d.f === 'bank') { const b = S.banks.find(x => x.id === val); if (b?.intDay && !['end', 'none'].includes(f.v.intMode)) { f.v.intDay = b.intDay; $('#f-intDay').value = b.intDay; } }
+    if (d.f === 'intMode' || d.f === 'mode') { drawDlg(); document.getElementById(t.id)?.focus(); return; } }
+  refresh();
+});
+document.addEventListener('change', e => { const t = e.target; if (t.id === 'hz') S.hz = +t.value; else if (t.id === 'fb') S.fb = t.value; else if (t.id === 'fs') S.fs = t.value; else if (t.id === 'cs') S.cs = t.value; else return; render(); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id !== 'sf') return; if (!S.edit) return toast('Tài khoản này chỉ được xem, không được sửa.'); const pen = +$('#s-pen').value, ls = $('#s-hol').value.split('\n').map(x => x.trim()).filter(Boolean), hs = ls.map(x => { const m = x.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, 0)}-${m[1].padStart(2, 0)}` : ''; }), er = []; if (!(pen >= 100 && pen <= 150)) er.push('Lãi phạt phải từ 100 đến 150.'); hs.forEach((h, i) => C.validDate(h) || er.push(`Ngày ${ls[i]} không đúng dạng ngày/tháng/năm.`)); $('#s-er').innerHTML = list('Chưa lưu được:', er, 'e'); if (!er.length) busy(() => S.store.put('settings/main', { penalty: pen, holidays: [...new Set(hs)].sort() }), () => toast('Đã lưu cài đặt.')); });
+const route = () => { const h = location.hash.slice(1); S.view = ['tong-quan', 'khoan-vay', 'xe', 'ngan-hang', 'nhat-ky', 'cai-dat'].includes(h) ? h : 'tong-quan'; render(); };
+addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
+// Qua nửa đêm (giờ Việt Nam) thì tính lại số ngày
+const tick = () => { const n = C.today(); if (n !== S.now) { S.now = n; render(); if (S.f) S.f.type === 'detail' ? drawDlg() : refresh(); } };
+setInterval(tick, 20000); document.addEventListener('visibilitychange', tick);
+addEventListener('beforeunload', e => { if (S.f?.dirty) e.preventDefault(); });
+
+// ---------- Khởi động ----------
+const listen = c => S.store.listen(c, d => {
+  const old = c === 'loans' && S.got.loans ? new Set(S.loans.map(l => l.id)) : null;
+  if (c === 'settings') S.set = d.find(x => x.id === 'main') || {}; else S[c] = c === 'banks' ? d.sort((a, b) => a.name.localeCompare(b.name, 'vi')) : d;
+  S.got[c] = true; if (!ready()) return;
+  render(); if (S.f?.type === 'detail' && dlg.open) drawDlg();
+  if (old && g) for (const l of S.loans) if (!old.has(l.id) && !S.mine.has(l.id)) toast(`Khoản vay mới: ${l.code}, ${short(l.principal)}, đến hạn ${vn(l.due)}.`);
+});
+const g = Store.where();
+S.store = g ? Store.github(g) : Store.memory(); S.local = !g; S.edit = !g; if (!g) window.__S = S;
+for (const c of ['banks', 'settings', 'loans']) listen(c);
+route();
+if (!g) S.store.start(); else S.store.start(code => { S.err = code; S.edit = S.store.can(); render(); });
+}
