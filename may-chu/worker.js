@@ -1,6 +1,6 @@
 /* Máy chủ tài khoản (Cloudflare Worker + D1).
    Tệp này công khai nên KHÔNG chứa bí mật. Ba thứ sau đặt trong phần cài đặt của Cloudflare:
-   - SIGNUP_CODE (secret): pass công ty, dùng để tạo tài khoản và đăng nhập
+   - SIGNUP_CODE (secret): pass công ty, dùng để tạo tài khoản và đăng nhập lần đầu trên mỗi máy
    - GH_TOKEN    (secret): mã GitHub Contents read and write, chỉ cho kho dữ liệu
    - DB          (D1 binding): nơi giữ tài khoản
    Mọi tài khoản đều xem và sửa được. Mỗi lần sửa là một commit ghi username, nên xem lại và khôi phục được. */
@@ -16,6 +16,7 @@ const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.leng
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)',
   'CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, uid TEXT NOT NULL, exp INTEGER NOT NULL)', // uid = '*' là chủ kho
+  'CREATE TABLE IF NOT EXISTS devices (hash TEXT PRIMARY KEY, uid TEXT NOT NULL, exp INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS nonces (n TEXT PRIMARY KEY, exp INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS hits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, exp INTEGER NOT NULL)'];
 let made = false;
@@ -30,7 +31,7 @@ const unhit = (env, k) => q(env, 'UPDATE hits SET n = n - 1 WHERE k = ?1 AND n >
 
 const session = async (env, uid, ms) => {
   const t = rand(), now = Date.now();
-  await env.DB.batch([q(env, 'DELETE FROM sessions WHERE exp < ?1', now), q(env, 'DELETE FROM nonces WHERE exp < ?1', now), q(env, 'DELETE FROM hits WHERE exp < ?1', now), q(env, 'INSERT INTO sessions (hash, uid, exp) VALUES (?1, ?2, ?3)', await sha(t), uid, now + ms)]);
+  await env.DB.batch([q(env, 'DELETE FROM sessions WHERE exp < ?1', now), q(env, 'DELETE FROM nonces WHERE exp < ?1', now), q(env, 'DELETE FROM hits WHERE exp < ?1', now), q(env, 'DELETE FROM devices WHERE exp < ?1', now), q(env, 'INSERT INTO sessions (hash, uid, exp) VALUES (?1, ?2, ?3)', await sha(t), uid, now + ms)]);
   return t;
 };
 const who = async (env, req) => {
@@ -43,6 +44,10 @@ const owner = async (env, req) => { const s = await who(env, req); if (!s.owner)
 const gh = (env, path, accept) => fetch(REPO + path, { headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: accept, 'User-Agent': 'khoan-vay', 'X-GitHub-Api-Version': '2022-11-28' } });
 const userName = s => String(s ?? '').trim().toLowerCase();
 const pass = async (env, b) => { if (!env.SIGNUP_CODE) throw bad(500, 'setup'); return same(await sha(String(b.code ?? '').trim().slice(0, 100)), await sha(String(env.SIGNUP_CODE).trim())); };
+
+// Máy quen: khóa ngẫu nhiên giữ trên máy, chỉ dùng được cho đúng username đã nhập pass trên máy đó. Băm kèm pass nên đổi pass thì mọi máy quen hết hiệu lực
+const devHash = (env, t) => sha(t + ':' + String(env.SIGNUP_CODE).trim());
+const device = async (env, uid) => { const t = rand(); await q(env, 'INSERT INTO devices (hash, uid, exp) VALUES (?1, ?2, ?3)', await devHash(env, t), uid, Date.now() + 180 * DAY).run(); return t; };
 
 // ---------- Sửa dữ liệu ----------
 const enc = s => { const u = new TextEncoder().encode(s); let r = ''; for (let i = 0; i < u.length; i += 32768) r += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(r); };
@@ -78,16 +83,23 @@ const routes = {
     const id = crypto.randomUUID(), now = Date.now();
     const r = await q(env, "INSERT INTO users (id, username, name, salt, hash, created, seen) VALUES (?1, ?2, ?2, '', '', ?3, ?3) ON CONFLICT (username) DO NOTHING RETURNING id", id, u, now).first();
     if (!r) throw bad(409, 'taken');
-    return { token: await session(env, id, 30 * DAY) };
+    return { token: await session(env, id, 30 * DAY), dev: b.keep === true ? await device(env, id) : '' };
   },
   'POST /login': async (env, req, ip, b) => {
     const u = userName(b.username).slice(0, 40), r = await q(env, 'SELECT id, locked FROM users WHERE username = ?1', u).first();
+    if (!b.code) { // không có pass: chỉ nhận máy quen của đúng username này
+      if (!env.SIGNUP_CODE) throw bad(500, 'setup');
+      const d = r && /^[0-9a-f]{64}$/.test(b.dev || '') && await q(env, 'UPDATE devices SET exp = ?1 WHERE hash = ?2 AND uid = ?3 AND exp > ?4 RETURNING uid', Date.now() + 180 * DAY, await devHash(env, b.dev), r.id, Date.now()).first();
+      if (!d) throw bad(403, 'needpass'); if (r.locked) throw bad(403, 'locked');
+      await q(env, 'UPDATE users SET seen = ?1 WHERE id = ?2', Date.now(), r.id).run();
+      return { token: await session(env, r.id, 30 * DAY) };
+    }
     const ki = 'su:' + ip, ku = r ? 'lu:' + u : 'su:*'; await hit(env, ki, 5, HOUR); await hit(env, ku, r ? 20 : 50, DAY);
     if (!await pass(env, b)) throw bad(403, 'login');
     await unhit(env, ki); await unhit(env, ku);
     if (!r) throw bad(403, 'nouser'); if (r.locked) throw bad(403, 'locked');
     await q(env, 'UPDATE users SET seen = ?1 WHERE id = ?2', Date.now(), r.id).run();
-    return { token: await session(env, r.id, 30 * DAY) };
+    return { token: await session(env, r.id, 30 * DAY), dev: b.keep === true ? await device(env, r.id) : '' };
   },
   'POST /logout': async (env, req) => { const s = await who(env, req); await q(env, 'DELETE FROM sessions WHERE hash = ?1', s.h).run(); return {}; },
   'GET /data': async (env, req) => {
@@ -122,8 +134,8 @@ const routes = {
     return { token: await session(env, '*', DAY / 2) };
   },
   'GET /users': async (env, req) => { await owner(env, req); return { users: (await q(env, 'SELECT id, username, locked, created, seen FROM users ORDER BY created DESC').all()).results }; },
-  'POST /lock': async (env, req, ip, b) => { await owner(env, req); const id = String(b.id), on = b.locked ? 1 : 0; await env.DB.batch([q(env, 'UPDATE users SET locked = ?1 WHERE id = ?2', on, id), ...(on ? [q(env, 'DELETE FROM sessions WHERE uid = ?1', id)] : [])]); return {}; },
-  'POST /remove': async (env, req, ip, b) => { await owner(env, req); const id = String(b.id); await env.DB.batch([q(env, 'DELETE FROM sessions WHERE uid = ?1', id), q(env, 'DELETE FROM users WHERE id = ?1', id)]); return {}; },
+  'POST /lock': async (env, req, ip, b) => { await owner(env, req); const id = String(b.id), on = b.locked ? 1 : 0; await env.DB.batch([q(env, 'UPDATE users SET locked = ?1 WHERE id = ?2', on, id), ...(on ? [q(env, 'DELETE FROM sessions WHERE uid = ?1', id), q(env, 'DELETE FROM devices WHERE uid = ?1', id)] : [])]); return {}; },
+  'POST /remove': async (env, req, ip, b) => { await owner(env, req); const id = String(b.id); await env.DB.batch([q(env, 'DELETE FROM sessions WHERE uid = ?1', id), q(env, 'DELETE FROM devices WHERE uid = ?1', id), q(env, 'DELETE FROM users WHERE id = ?1', id)]); return {}; },
 };
 
 export default {

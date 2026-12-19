@@ -1,6 +1,6 @@
 /* Kho dữ liệu trên GitHub.
    Trang web này công khai nhưng KHÔNG chứa số liệu nào. Số liệu nằm ở một kho GitHub riêng tư (tên trang + "-du-lieu").
-   - Mọi người đăng nhập bằng username và pass công ty. Máy chủ (may-chu/worker.js) kiểm tra rồi mới trả dữ liệu hoặc nhận thay đổi.
+   - Mọi người đăng nhập bằng username; máy lạ phải nhập pass công ty một lần. Máy chủ (may-chu/worker.js) kiểm tra rồi mới trả dữ liệu hoặc nhận thay đổi.
    - Chủ kho đăng nhập bằng mã GitHub có quyền ghi: xem và sửa được. GitHub kiểm tra quyền, không phải trang này.
    - Mỗi lần lưu là một commit, nên xem lại và khôi phục được mọi phiên bản. */
 const Store = (() => {
@@ -92,8 +92,17 @@ const Store = (() => {
       try { doc = await read(); } catch (e) { token = old; user = ou; throw e; }
       keepIt(keep);
     };
-    const signin = async (username, code, keep) => enter((await ask('/login', { username, code })).token, keep);
-    const signup = async (username, code, keep) => enter((await ask('/signup', { username, code })).token, keep);
+    // Máy quen: mỗi username có một khóa riêng trên máy này, đăng xuất vẫn giữ
+    const DEV = KEY + '-may', devs = () => { try { return JSON.parse(localStorage.getItem(DEV)) || {}; } catch { return {}; } };
+    const setDev = (u, t) => { const d = devs(); if (t) d[u] = t; else delete d[u]; try { localStorage.setItem(DEV, JSON.stringify(d)); } catch {} };
+    const signin = async (username, code, keep) => {
+      if (code) { const r = await ask('/login', { username, code, keep }); if (r.dev) setDev(username, r.dev); return enter(r.token, keep); }
+      const dev = devs()[username]; if (!dev) throw bad('needpass');
+      let r; try { r = await ask('/login', { username, dev }); } catch (e) { if (e.code === 'needpass') setDev(username, ''); throw e; }
+      return enter(r.token, true);
+    };
+    const signup = async (username, code, keep) => { const r = await ask('/signup', { username, code, keep }); if (r.dev) setDev(username, r.dev); return enter(r.token, keep); };
+    const known = () => Object.keys(devs());
     // Việc của chủ kho: chứng minh quyền ghi bằng một mẩu chứa số ngẫu nhiên, không gửi mã GitHub cho máy chủ
     const admin = async (path, body) => {
       if (!write1 || user) throw bad('denied');
@@ -111,7 +120,7 @@ const Store = (() => {
       setInterval(() => document.hidden || refresh(), 60000);
       document.addEventListener('visibilitychange', () => document.hidden || refresh());
     };
-    return { listen(c, f) { ls[c] = f; }, put: write('put'), patch: write('patch'), del: write('del'), login, signin, signup, admin, logout, start, refresh, can: () => !!token && write1, owner: () => !!token && write1 && !user, inside: () => !!token && !!doc, updated: () => doc?.updated || '', repo: g };
+    return { listen(c, f) { ls[c] = f; }, put: write('put'), patch: write('patch'), del: write('del'), login, signin, signup, known, admin, logout, start, refresh, can: () => !!token && write1, owner: () => !!token && write1 && !user, inside: () => !!token && !!doc, updated: () => doc?.updated || '', repo: g };
   };
   return { where, memory, github };
 })();
