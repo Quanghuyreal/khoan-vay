@@ -199,6 +199,21 @@ const Core = (() => {
     return { balance, paid, obs, open, closed, days, worst, overdue, group, why, trial, maxLate, short, orphans, end,
       penalty: Math.round(penalty), jump: jump && jump.group > group ? jump : null, paidCars, pays, next: open[0] || null };
   };
+  // Lãi chưa trả: tính đến hôm nay và đến hết hạn vay (giả định dư nợ không đổi). known = false khi chưa biết kỳ trả lãi
+  const accrued = (loan, c, now) => {
+    const paid = c.pays.flatMap(p => vals(p.interest)).reduce((t, x) => t + (x.amt || 0), 0), known = loan.intMode !== 'none';
+    if (c.closed) return { now: 0, end: 0, paid, known: true };
+    if (!known) {
+      const a = loan.intFrom > loan.start ? loan.intFrom : loan.start, f = b => Math.max(0, Math.round(interest(loan, c.pays, a, b)) - paid);
+      return { now: f(min(now, c.end)), end: f(c.end), paid, known, from: a };
+    }
+    let n = 0, e = 0, from = '';
+    for (const o of c.obs) if (o.kind === 'l' && o.left > 0) {
+      e += o.left; if (!from) from = o.start;
+      if (o.due <= now) n += o.left; else if (o.start < now) n += Math.max(0, Math.round(interest(loan, c.pays, o.start, now)) - o.paid);
+    }
+    return { now: n, end: e, paid, known, from };
+  };
   const min = (a, b) => a < b ? a : b, max = (a, b) => a > b ? a : b;
   const vn = s => s ? s.split('-').reverse().join('/') : '';
 
@@ -281,5 +296,5 @@ const Core = (() => {
   };
   const fmt = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-  return { num, str, diff, add, dow, addMonths, validDate, today, lunar, holidays, offReason, safeDate, groupOf, nextJump, calc, interest, interestDates, installments, livePays, liveCars, splitCars, liveFees, around, term, gaps, dups, checkLoan, checkPay, rateAt, fmt, vn };
+  return { num, str, diff, add, dow, addMonths, validDate, today, lunar, holidays, offReason, safeDate, groupOf, nextJump, calc, interest, accrued, interestDates, installments, livePays, liveCars, splitCars, liveFees, around, term, gaps, dups, checkLoan, checkPay, rateAt, fmt, vn };
 })();

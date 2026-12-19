@@ -48,6 +48,11 @@ c=C.calc(T,'2026-11-05');eq('trả góp',c.obs.filter(o=>o.kind=='g').map(o=>[o.
 eq('trả góp đủ',C.checkLoan(T,[]),[]);eq('trả góp lệch',C.checkLoan({...T,principal:1e9+1},[]).length,2);
 // lãi suất thả nổi
 c=C.calc({...L,rates:[{from:'2026-09-11',rate:14.6}]},'2026-09-12');eq('thả nổi',c.obs[0].amount,10*200000+14*400000);
+{const ac=(l,n)=>{const x=C.accrued(l,C.calc(l,n),n);return[x.now,x.end,x.paid]};
+eq('lãi dồn',ac(L,'2026-09-12'),[2200000,18200000,0]);eq('lãi dồn qua kỳ chưa trả',ac(L,'2026-10-01'),[6000000,18200000,0]);
+eq('lãi dồn sau trả',ac({...L,payments:{p:{date:'2026-09-25',principal:0,interest:{'2026-09-01':{amt:4800000,full:true}}}}},'2026-10-01'),[1200000,13400000,4800000]);
+eq('lãi dồn chưa rõ kỳ',ac({...L,intMode:'none'},'2026-09-12'),[2200000,18200000,0]);eq('lãi từ ngày đã trả',ac({...L,intFrom:'2026-09-25'},'2026-09-26'),[200000,13400000,0]);
+eq('lãi trước giải ngân',ac(L,'2026-08-20'),[0,18200000,0]);eq('lãi quá hạn vay dừng ở ngày đến hạn',ac({...L,intMode:'none'},'2027-01-10'),[18200000,18200000,0]);}
 eq('360',C.calc({...L,basis:360,rate:7.2},'2026-09-12').obs[0].amount,4800000);
 eq('cuối kỳ',C.calc({...L,intMode:'end'},'2026-09-12').obs.filter(o=>o.kind=='l').map(o=>[o.due,o.amount]),[['2026-12-01',18200000]]);
 eq('quý',C.interestDates({...L,due:'2027-09-01',intMode:'quarterly'}),['2026-11-25','2027-02-25','2027-05-25','2027-08-25','2027-09-01']);
