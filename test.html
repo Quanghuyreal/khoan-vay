@@ -58,6 +58,7 @@ const now='2026-10-12';
 eq('vượt gốc',C.checkPay(L,{date:now,principal:1e9+1},now).length,1);eq('tương lai',C.checkPay(L,{date:'2026-10-13',principal:1},now).length,1);eq('rỗng',C.checkPay(L,{date:now,principal:0},now).length,1);eq('hợp lệ',C.checkPay(L,{date:now,principal:1e9},now),[]);
 eq('tất toán lùi ngày',C.checkPay({...L,payments:{b:{date:'2026-09-25',interest:{'2026-09-25':{amt:1}}}}},{date:'2026-09-20',principal:1e9},now).length,1);
 const car=(v,a)=>({vin:v,amount:a});
+{const s=(p,as)=>C.liveCars({cars:C.splitCars({principal:p,cars:Object.fromEntries(as.map((a,n)=>['c'+n,{n,amount:a}]))})}).map(c=>c.amount);eq('chia đều lẻ',s(100,[0,0,0]),[33,33,34]);eq('chia phần còn lại',s(100,[40,0,0]),[40,30,30]);eq('đã đủ giữ nguyên',s(100,[60,40]),[60,40]);eq('không còn để chia',s(100,[100,0]),[100,0]);}
 eq('trùng khung',C.checkLoan({...L,cars:{x:car('V1',5e8),y:car('v1',5e8)}},[]).length,1);
 eq('lệch xe',C.checkLoan({...L,cars:{x:car('V1',5e8)}},[]).length,1);
 eq('khung đã thế chấp',C.checkLoan({...L,code:'Z',cars:{x:car('V1',1e9)}},[{...L,id:'1',cars:{y:car('V1',1e9)}}],'2').length,1);

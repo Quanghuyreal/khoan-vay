@@ -101,6 +101,14 @@ const Core = (() => {
   const vals = o => Object.values(o || {});
   const livePays = loan => vals(loan.payments).filter(p => !p.void).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.at || '') < String(b.at || '') ? -1 : 1);
   const liveCars = loan => Object.entries(loan.cars || {}).filter(([, c]) => !c.removed).map(([id, c]) => ({ id, ...c })).sort((a, b) => (a.n || 0) - (b.n || 0));
+  // Xe chưa rõ tiền vay: chia đều phần giải ngân còn lại, đồng lẻ dồn vào các xe cuối để tổng khớp tuyệt đối
+  const splitCars = loan => {
+    const cs = liveCars(loan), un = cs.filter(c => !(c.amount > 0)), left = loan.principal - cs.reduce((t, c) => t + (c.amount || 0), 0);
+    if (!un.length || left < un.length) return loan.cars || {};
+    const base = Math.floor(left / un.length), odd = left - base * un.length, out = { ...loan.cars };
+    un.forEach((c, i) => out[c.id] = { ...loan.cars[c.id], amount: base + (i >= un.length - odd ? 1 : 0), est: un.length > 1 });
+    return out;
+  };
   const installments = loan => loan.mode === 'schedule' ? [...(loan.schedule || [])].sort((a, b) => a.date < b.date ? -1 : 1) : [{ date: loan.due, amount: loan.principal }];
   const rateAt = (loan, s) => { let r = loan.rate, f = ''; for (const x of loan.rates || []) if (x.from <= s && x.from >= f) { r = x.rate; f = x.from; } return r; };
 
@@ -273,5 +281,5 @@ const Core = (() => {
   };
   const fmt = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-  return { num, str, diff, add, dow, addMonths, validDate, today, lunar, holidays, offReason, safeDate, groupOf, nextJump, calc, interest, interestDates, installments, livePays, liveCars, liveFees, around, term, gaps, dups, checkLoan, checkPay, rateAt, fmt, vn };
+  return { num, str, diff, add, dow, addMonths, validDate, today, lunar, holidays, offReason, safeDate, groupOf, nextJump, calc, interest, interestDates, installments, livePays, liveCars, splitCars, liveFees, around, term, gaps, dups, checkLoan, checkPay, rateAt, fmt, vn };
 })();
