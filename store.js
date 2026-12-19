@@ -1,6 +1,6 @@
 /* Kho dữ liệu trên GitHub.
    Trang web này công khai nhưng KHÔNG chứa số liệu nào. Số liệu nằm ở một kho GitHub riêng tư (tên trang + "-du-lieu").
-   - Người xem đăng nhập bằng tài khoản. Máy chủ (may-chu/worker.js) kiểm tra rồi mới trả dữ liệu, và chỉ cho xem.
+   - Mọi người đăng nhập bằng username và pass công ty. Máy chủ (may-chu/worker.js) kiểm tra rồi mới trả dữ liệu hoặc nhận thay đổi.
    - Chủ kho đăng nhập bằng mã GitHub có quyền ghi: xem và sửa được. GitHub kiểm tra quyền, không phải trang này.
    - Mỗi lần lưu là một commit, nên xem lại và khôi phục được mọi phiên bản. */
 const Store = (() => {
@@ -32,9 +32,6 @@ const Store = (() => {
     return { listen(c, f) { ls[c] = f; fire(c); }, put: w('put'), patch: w('patch'), del: w('del'), updated: () => doc.updated, can: () => true, refresh: async () => {}, start: async () => { try { const r = await fetch('du-lieu-nhap.json', { cache: 'no-store' }); if (r.ok) { doc = shape(await r.json()); for (const c in ls) fire(c); } } catch {} } }; };
   const list = (doc, c) => Object.entries(doc[c]).map(([id, d]) => ({ ...d, id }));
 
-  // Băm mật khẩu ngay trên máy người dùng: máy chủ không bao giờ nhận mật khẩu gốc
-  const keyOf = async (u, p) => { const e = new TextEncoder(), k = await crypto.subtle.importKey('raw', e.encode(p.normalize('NFC')), 'PBKDF2', false, ['deriveBits']); return [...new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt: e.encode('khoan-vay-byd|' + u.trim().toLowerCase()) }, k, 256))].map(x => x.toString(16).padStart(2, '0')).join(''); };
-
   const github = g => {
     const srv = g.srv ?? SRV; let user = false, boss = '';
     const ask = async (path, body, t) => {
@@ -64,7 +61,8 @@ const Store = (() => {
       catch (e) { if (e.code === 'expired' || e.code === 'uexpired') logout(); state(e.code || 'broken'); }
     });
     const write = op => (path, data) => { const run = async () => {
-      if (!token) throw bad('login'); if (!write1) throw bad('denied');
+      if (!token) throw bad('login');
+      if (user) { let j; try { j = await ask('/write', { op, path, data }, token); } catch (e) { if (e.code === 'uexpired') { logout(); state(e.code); } throw e; } doc = shape(j.doc); fire(true); state(''); return; } if (!write1) throw bad('denied');
       for (let i = 0; i < 4; i++) {
         if (!sha || i) doc = await read();
         const next = apply(doc, { op, path, data }); next.updated = new Date().toISOString();
@@ -90,15 +88,15 @@ const Store = (() => {
     };
     const keepIt = keep => { try { (keep ? localStorage : sessionStorage).setItem(KEY, (user ? 'u:' : '') + token); } catch {} fire(true); state(''); };
     const enter = async (t, keep) => { // vào bằng phiên của tài khoản xem
-      const old = token, ou = user; token = t; user = true; write1 = false;
+      const old = token, ou = user; token = t; user = true; write1 = true;
       try { doc = await read(); } catch (e) { token = old; user = ou; throw e; }
       keepIt(keep);
     };
-    const signin = async (u, p, keep) => enter((await ask('/login', { username: u, key: await keyOf(u, p) })).token, keep);
-    const signup = async (v, keep) => enter((await ask('/signup', { name: v.name, username: v.username, code: v.code, key: await keyOf(v.username, v.pass) })).token, keep);
+    const signin = async (username, code, keep) => enter((await ask('/login', { username, code })).token, keep);
+    const signup = async (username, code, keep) => enter((await ask('/signup', { username, code })).token, keep);
     // Việc của chủ kho: chứng minh quyền ghi bằng một mẩu chứa số ngẫu nhiên, không gửi mã GitHub cho máy chủ
     const admin = async (path, body) => {
-      if (!write1) throw bad('denied');
+      if (!write1 || user) throw bad('denied');
       for (let i = 0; ; i++) {
         if (!boss) { const { nonce } = await ask('/nonce', {}); const r = await call(`${api}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: 'khoan-vay:' + nonce, encoding: 'utf-8' }) }); if (r.status !== 201) throw bad('denied'); boss = (await ask('/owner', { sha: (await r.json()).sha })).token; }
         try { return await ask(path, body, boss); } catch (e) { boss = ''; if (e.code !== 'uexpired' || i) throw e; }
@@ -108,12 +106,12 @@ const Store = (() => {
     const saved = () => { try { return sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || ''; } catch { return ''; } };
     const start = async onState => {
       state = onState; const t = saved();
-      if (t) try { const k = !!localStorage.getItem(KEY); if (t.startsWith('u:')) await enter(t.slice(2), k); else await login(t, k); } catch (e) { if (['wrong', 'noaccess', 'uexpired'].includes(e.code)) logout(); else { user = t.startsWith('u:'); token = user ? t.slice(2) : t; } state(e.code || 'broken'); }
+      if (t) try { const k = !!localStorage.getItem(KEY); if (t.startsWith('u:')) await enter(t.slice(2), k); else await login(t, k); } catch (e) { if (['wrong', 'noaccess', 'uexpired'].includes(e.code)) logout(); else { user = write1 = t.startsWith('u:'); token = user ? t.slice(2) : t; } state(e.code || 'broken'); }
       else state('login');
       setInterval(() => document.hidden || refresh(), 60000);
       document.addEventListener('visibilitychange', () => document.hidden || refresh());
     };
-    return { listen(c, f) { ls[c] = f; }, put: write('put'), patch: write('patch'), del: write('del'), login, signin, signup, admin, logout, start, refresh, can: () => !!token && write1, inside: () => !!token && !!doc, updated: () => doc?.updated || '', repo: g };
+    return { listen(c, f) { ls[c] = f; }, put: write('put'), patch: write('patch'), del: write('del'), login, signin, signup, admin, logout, start, refresh, can: () => !!token && write1, owner: () => !!token && write1 && !user, inside: () => !!token && !!doc, updated: () => doc?.updated || '', repo: g };
   };
   return { where, memory, github };
 })();
