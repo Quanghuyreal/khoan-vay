@@ -54,6 +54,9 @@ const seenAt = () => { try { return localStorage.getItem('bid-seen') || ''; } ca
 const events = () => S.loans.flatMap(l => Object.values(l.log || {}).map(e => ({ ...e, l }))).sort((a, b) => a.t < b.t ? 1 : -1);
 const when = t => { const d = new Date(t); return new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }).format(d); };
 
+// Chỉ vẽ lại khi có thay đổi, để menu đang mở không tự đóng
+const setAcc = h => { const e = $('#acc'); if (e.dataset.v !== h) { e.innerHTML = h; e.dataset.v = h; } };
+const shut = () => { const m = $('#menu'); if (m) m.open = false; };
 const render = () => {
   document.body.classList.toggle('can', !!S.edit);
   $('#conn').innerHTML = S.local ? '<p class="note">Bản chạy thử trên máy, dữ liệu mất khi đóng trang.</p>' : S.err ? `<p class="note e">${S.err === 'nodata' ? 'Không đọc được dữ liệu. Tài khoản có thể đã bị thu hồi quyền.' : S.err === 'expired' ? 'Mã truy cập đã hết hạn hoặc bị thu hồi. Hỏi người quản lý để nhận mã mới.' : S.err === 'uexpired' ? 'Hết phiên đăng nhập hoặc tài khoản đã bị khóa. Đăng nhập lại.' : S.err === 'srvoff' || S.err === 'many' ? 'Không kết nối được máy chủ tài khoản. Số liệu trên màn hình có thể đã cũ.' : S.err === 'broken' ? 'Tệp dữ liệu bị lỗi. Chưa dùng số liệu trên trang để quyết định trả nợ.' : 'Không kết nối được GitHub. Số liệu trên màn hình có thể đã cũ.'}</p>` : '';
@@ -61,21 +64,24 @@ const render = () => {
     S.got = {}; S.loans = []; S.banks = []; S.set = {}; S.L = []; S.shown = ''; if (S.f && S.f.type !== 'login') { S.f = null; dlg.close(); }
     $('#nav').innerHTML = ''; $('#ink').style.width = 0; $('#hero').hidden = true; $('#hero').innerHTML = ''; $('#upd').textContent = '';
     if (!['offline', 'nodata', 'expired', 'broken', 'uexpired', 'srvoff'].includes(S.err)) $('#conn').innerHTML = '';
-    $('#acc').innerHTML = ''; $('#view').innerHTML = `<div class="gate pan">${CAR}<h1>Khoản vay BYD Vinh</h1><p>Dữ liệu nội bộ. Chỉ người có tài khoản mới xem được.</p><div class="bar" style="justify-content:center"><button class="p" data-act="login">Đăng nhập</button><button data-act="signup">Tạo tài khoản</button></div></div>`; return;
+    setAcc(''); $('#view').innerHTML = `<div class="gate pan">${CAR}<h1>BYD SÔNG LAM</h1><p>Dữ liệu nội bộ. Chỉ người có tài khoản mới xem được.</p><div class="bar" style="justify-content:center"><button class="p" data-act="login">Đăng nhập</button><button data-act="signup">Tạo tài khoản</button></div></div>`; return;
   }
   const bell = n => `<button class="s" data-act="remind">Nhắc nhở${n ? ` <i>${n}</i>` : ''}</button>`;
-  $('#acc').innerHTML = (ready() ? (calcAll(), bell(reminders().n)) : '') + (S.local ? '' : `<span>${S.edit ? '' : 'Chỉ xem'}</span><button class="s" data-act="logout">Đăng xuất</button>`);
+  const out = S.local ? '' : `<span>${S.edit ? '' : 'Chỉ xem'}</span><button class="s" data-act="logout">Đăng xuất</button>`;
+  if (!ready()) setAcc(out);
   const up = S.store?.updated(); $('#upd').textContent = up ? `Dữ liệu cập nhật lúc ${when(up)}.` : '';
   if (!ready()) { $('#hero').hidden = true; if (S.err) $('#view').innerHTML = ''; return; }
   calcAll();
   const due = openObs(), hot = due.filter(o => o.safeIn <= 3).length, unseen = events().filter(e => e.t > seenAt() && /^Thêm khoản vay/.test(e.a)).length;
-  const N = [['tong-quan', 'Tổng quan', hot], ['khoan-vay', 'Khoản vay'], ['xe', 'Xe thế chấp'], ['ngan-hang', 'Ngân hàng'], ['nhat-ky', 'Nhật ký', S.view === 'nhat-ky' ? 0 : unseen], ['cai-dat', 'Nhắc hạn, sao lưu']];
-  $('#nav').innerHTML = N.map(([h, t, n]) => `<a href="#${h}"${S.view === h ? ' aria-current="page"' : ''}>${t}${n ? `<i>${n}</i>` : ''}</a>`).join('');
+  const N = [['tong-quan', 'Tổng quan'], ['khoan-vay', 'Khoản vay'], ['xe', 'Xe thế chấp'], ['ngan-hang', 'Ngân hàng']], M = [['phai-tra', 'Việc phải trả', hot], ['nhat-ky', 'Nhật ký', S.view === 'nhat-ky' ? 0 : unseen], ['cai-dat', 'Nhắc hạn, sao lưu']];
+  const link = ([h, t, n]) => `<a href="#${h}"${S.view === h ? ' aria-current="page"' : ''}>${t}${n ? `<i>${n}</i>` : ''}</a>`, mn = M.reduce((t, x) => t + (x[2] || 0), 0);
+  $('#nav').innerHTML = N.map(link).join('');
+  setAcc(`${bell(reminders().n)}${out}<details id="menu"${M.some(x => x[0] === S.view) ? ' class="on"' : ''}><summary>Menu${mn ? `<i>${mn}</i>` : ''}</summary><div>${M.map(link).join('')}</div></details>`);
   const cur = $('#nav [aria-current]'); if (cur && S.navAt !== S.view) { S.navAt = S.view; $('#navw').scrollTo({ left: cur.offsetLeft - 40, behavior: calm ? 'auto' : 'smooth' }); }
   $('#hero').hidden = S.view !== 'tong-quan';
   const a = document.activeElement, keep = a?.id && $('#view').contains(a) ? [a.id, a.selectionStart] : 0;
   const go = S.shown !== S.view; S.shown = S.view; $('#view').classList.toggle('enter', go); $('#hero').classList.toggle('enter', go);
-  $('#view').innerHTML = { 'tong-quan': vHome, 'khoan-vay': vLoans, xe: vCars, 'ngan-hang': vBanks, 'nhat-ky': vLog, 'cai-dat': vSet }[S.view](due);
+  $('#view').innerHTML = { 'tong-quan': vHome, 'phai-tra': vDue, 'khoan-vay': vLoans, xe: vCars, 'ngan-hang': vBanks, 'nhat-ky': vLog, 'cai-dat': vSet }[S.view](due);
   if (keep) { const e = document.getElementById(keep[0]); e?.focus({ preventScroll: true }); if (keep[1] != null && e?.setSelectionRange) try { e.setSelectionRange(keep[1], keep[1]); } catch {} }
   if (go) { if (!calm && S.view === 'tong-quan') countUp(); }
   ink();
@@ -85,7 +91,7 @@ const render = () => {
 // Số chạy lên khi mở trang, luôn dừng đúng số thật
 const countUp = () => document.querySelectorAll('#hero [data-n]').forEach(e => { const n = +e.dataset.n, t0 = performance.now(), end = e.textContent, go = t => { if (!e.isConnected) return; const k = Math.min(1, (t - t0) / 700); e.textContent = k < 1 ? fmt(n * (1 - (1 - k) ** 3)) + ' đ' : end; if (k < 1) requestAnimationFrame(go); }; if (n) { requestAnimationFrame(go); setTimeout(() => { if (e.isConnected) e.textContent = end; }, 900); } });
 // Gạch chân trượt theo mục đang mở
-const ink = () => { const a = $('#nav [aria-current]'), i = $('#ink'); if (a && i) { i.style.width = a.offsetWidth + 'px'; i.style.transform = `translateX(${a.offsetLeft}px)`; } };
+const ink = () => { const a = $('#nav [aria-current]'), i = $('#ink'); if (!a && i) i.style.width = 0; if (a && i) { i.style.width = a.offsetWidth + 'px'; i.style.transform = `translateX(${a.offsetLeft}px)`; } };
 addEventListener('resize', () => ink()); document.fonts?.ready.then(() => ink()); document.fonts?.addEventListener('loadingdone', () => ink());
 const CAR = '<svg viewBox="0 0 92 36" aria-hidden="true"><path d="M4 25c0-6 3-8 10-9l9-1c6-6 12-10 22-10h9c9 0 14 4 20 10l9 2c5 1 6 4 6 8v2H4z" fill="#fff"/><path d="M28 15c5-5 9-7 17-7h2v7zM51 8h4c6 0 10 3 14 7H51z" fill="#2b3138"/><path d="M83 18l5 2v2h-5z" fill="#ffd27a"/><path d="M4 20h4v3H4z" fill="#ff5a4d"/><g class="wh"><circle cx="22" cy="27" r="7" fill="#1b1f24"/><path d="M22 22v10M17 27h10" stroke="#cfd5db" stroke-width="2"/></g><g class="wh"><circle cx="70" cy="27" r="7" fill="#1b1f24"/><path d="M70 22v10M65 27h10" stroke="#cfd5db" stroke-width="2"/></g></svg>';
 // Con đường 30 ngày: xe là hôm nay, mỗi cọc là một ngày phải trả
@@ -99,6 +105,14 @@ const obRow = o => `<tr class="ln ${bkc(o.l.bank)}"><td><b>${wd(o.days ? o.due :
 <td class="r"><button class="s" data-act="pay" data-id="${esc(o.l.id)}" data-k="${esc(o.key)}">Ghi trả</button></td></tr>`;
 const obHead = '<thead><tr><th>Trả chậm nhất</th><th>Khế ước</th><th>Số xe</th><th>Khoản</th><th class="r">Số tiền (đ)</th><th>Thời hạn</th><th></th></tr></thead>';
 
+// Danh sách mọi kỳ phải trả, mở từ menu
+const vDue = due => {
+  const od = due.filter(o => o.days), now0 = due.filter(o => !o.days && o.safeIn <= 0), wk = due.filter(o => !o.days && o.safeIn > 0 && o.safeIn <= 7), sum = x => x.reduce((t, o) => t + o.left, 0);
+  const g = [['Quá hạn', od], ['Phải trả hôm nay', now0], ['Trong 3 ngày tới', wk.filter(o => o.safeIn <= 3)], ['Từ 4 đến 7 ngày', wk.filter(o => o.safeIn > 3)], [S.hz > 999 ? 'Sau 7 ngày' : `Từ 8 đến ${S.hz} ngày`, due.filter(o => o.safeIn > 7 && o.safeIn <= S.hz)]].filter(x => x[1].length);
+  return `<div class="bar"><h2>Việc phải trả</h2><select id="hz" aria-label="Khoảng thời gian">${[30, 60, 90, 3650].map(n => `<option value="${n}"${S.hz === n ? ' selected' : ''}>${n > 999 ? 'Tất cả các kỳ' : `Trong ${n} ngày`}</option>`).join('')}</select></div>
+<div class="pan">${g.length ? `<table class="stack">${obHead}${g.map(([h, x]) => `<tbody><tr><th colspan="7">${h}: ${fmt(sum(x))} đ</th></tr>${x.map(obRow).join('')}</tbody>`).join('')}</table>` : `<p>Không có kỳ nào phải trả trong ${S.hz} ngày tới.</p>`}</div>`;
+};
+
 const vHome = due => {
   const H = $('#hero'), od = due.filter(o => o.days), now0 = due.filter(o => !o.days && o.safeIn <= 0), wk = due.filter(o => !o.days && o.safeIn > 0 && o.safeIn <= 7);
   const sum = x => x.reduce((t, o) => t + o.left, 0), op = S.L.filter(l => !l.c.closed), top = Math.max(0, ...op.map(l => l.c.group));
@@ -107,18 +121,16 @@ const vHome = due => {
   const jump = op.map(l => l.c.jump).filter(Boolean).sort((a, b) => a.date < b.date ? -1 : 1)[0];
   const t = !S.L.length ? 'Chưa có khoản vay nào' : od.length ? `${new Set(od.map(o => o.l.id)).size} khoản vay đang quá hạn ${short(sum(od))}` : now0.length ? `Phải trả ${short(sum(now0))} ngay hôm nay` : wk.length ? `${wk.length} kỳ phải trả trong 7 ngày tới` : 'Không có khoản nào quá hạn';
   const p = od.length ? (jump ? `Sớm nhất nhảy lên nhóm ${jump.group} vào ${wd(jump.date)} nếu chưa trả.` : 'Trả ngay và giữ chứng từ.') : now0.length ? 'Trả ngay trong hôm nay để không bị quá hạn.' : due[0] ? `Kỳ gần nhất: ${wd(due[0].safe)}, ${fmt(due[0].left)} đ, khế ước ${esc(due[0].l.code)}.` : 'Mọi khoản vay bạn nhập sẽ được theo dõi hạn trả tại đây.';
-  H.innerHTML = `<div class="in"><p>Hôm nay, ${wd(S.now)}</p><h1>${t}</h1><p>${p}</p>${S.L.length ? road(due) : ''}<div class="fig"><div><span>Tổng dư nợ gốc</span><strong data-n="${op.reduce((t, l) => t + l.c.balance, 0)}">${fmt(op.reduce((t, l) => t + l.c.balance, 0))} đ</strong></div><div><span>Phải trả đến hết 30 ngày tới</span><strong data-n="${sum(m30)}">${fmt(sum(m30))} đ</strong></div><div><span>Khoản đang vay</span><strong>${op.length}</strong></div>${top > 1 ? `<div><span>Nhóm nợ cao nhất (ước tính)</span><strong>Nhóm ${top}</strong></div>` : `<div><span>${op.some(l => !l.i.known) ? 'Lãi đến hôm nay, gồm khoản chưa rõ đã trả' : 'Lãi chưa trả đến hôm nay'}</span><strong>${fmt(op.reduce((t, l) => t + l.i.now, 0))} đ</strong></div>`}</div></div>`;
+  H.innerHTML = `<div class="in"><h1>${t}</h1><p>${p}</p>${S.L.length ? road(due) : ''}<div class="fig"><div><span>Tổng dư nợ gốc</span><strong data-n="${op.reduce((t, l) => t + l.c.balance, 0)}">${fmt(op.reduce((t, l) => t + l.c.balance, 0))} đ</strong></div><div><span>Phải trả đến hết 30 ngày tới</span><strong data-n="${sum(m30)}">${fmt(sum(m30))} đ</strong></div><div><span>Khoản đang vay</span><strong>${op.length}</strong></div>${top > 1 ? `<div><span>Nhóm nợ cao nhất (ước tính)</span><strong>Nhóm ${top}</strong></div>` : `<div><span>${op.some(l => !l.i.known) ? 'Lãi đến hôm nay, gồm khoản chưa rõ đã trả' : 'Lãi chưa trả đến hôm nay'}</span><strong>${fmt(op.reduce((t, l) => t + l.i.now, 0))} đ</strong></div>`}</div></div>`;
   if (!S.L.length) return `<div class="pan emp"><h2>Bắt đầu theo dõi</h2><ol><li>Thêm ngân hàng đang cho đại lý vay, kèm hạn mức và ngày trả lãi hằng tháng.</li><li>Nhập từng khế ước nhận nợ: ngày giải ngân, ngày đến hạn, số tiền, lãi suất và số từng xe.</li><li>Mỗi khi ngân hàng thu tiền, bấm Ghi trả để cập nhật dư nợ và nhóm nợ.</li></ol><div class="bar">${S.banks.length ? '<button class="p" data-act="newloan">Thêm khoản vay</button>' : '<button class="p" data-act="newbank">Thêm ngân hàng</button>'}</div></div>`;
-  const g = [['Quá hạn', od], ['Phải trả hôm nay', now0], ['Trong 3 ngày tới', wk.filter(o => o.safeIn <= 3)], ['Từ 4 đến 7 ngày', wk.filter(o => o.safeIn > 3)], [S.hz > 999 ? 'Sau 7 ngày' : `Từ 8 đến ${S.hz} ngày`, due.filter(o => o.safeIn > 7 && o.safeIn <= S.hz)]].filter(x => x[1].length);
   // Dư gốc đến hạn theo tháng
   const mon = {}; for (const o of due) if (o.kind === 'g') { const k = o.due < S.now ? 'Quá hạn' : o.due.slice(0, 7); mon[k] = (mon[k] || 0) + o.left; }
   const mk = Object.keys(mon).sort((a, b) => a === 'Quá hạn' ? -1 : b === 'Quá hạn' ? 1 : a < b ? -1 : 1).slice(0, 8), mx = Math.max(1, ...mk.map(k => mon[k]));
   const ev = events().filter(e => /^Thêm khoản vay/.test(e.a) && !e.l.deleted).slice(0, 5), sold = carList().filter(c => c.st === 'sold');
-  return `<div class="bar"><h2>Việc phải trả</h2><select id="hz" aria-label="Khoảng thời gian">${[30, 60, 90, 3650].map(n => `<option value="${n}"${S.hz === n ? ' selected' : ''}>${n > 999 ? 'Tất cả các kỳ' : `Trong ${n} ngày`}</option>`).join('')}</select><button class="p" data-act="newloan">Thêm khoản vay</button></div>
+  return `<div class="bar"><h2>Tình hình khoản vay</h2><button class="p" data-act="newloan">Thêm khoản vay</button></div>
 ${(x => x.length ? `<details class="note e"><summary><b>${x.length} khoản đang vay còn thiếu thông tin, ${x.reduce((t, l) => t + C.liveCars(l).filter(c => !c.vin).length, 0)} xe chưa có số.</b> Bấm để xem</summary><ul>${x.map(l => `<li><button class="l" style="padding:0;min-height:0" data-act="detail" data-id="${esc(l.id)}">${esc(l.code)}</button>: ${esc(C.gaps(l).join(' '))}</li>`).join('')}</ul></details>` : '')(op.filter(l => C.gaps(l).length))}
 ${S.dups.map(d => `<p class="note${d.hard ? ' e' : ''}"><b>${d.kind === 'code' ? 'Trùng khế ước' : d.hard ? 'Trùng xe' : 'Xe từng vay ở khế ước khác'}: ${esc(d.key)}.</b> Có ở ${d.loans.map(l => `${esc(l.code)} (${esc(bankName(l.bank))}, ${fmt(l.principal)} đ)`).join(', ')}.</p>`).join('')}
 ${sold.length ? `<p class="note">${sold.length} xe đã bán nhưng chưa trả nợ ngân hàng: ${sold.slice(0, 4).map(c => esc(c.vin)).join(', ')}${sold.length > 4 ? '…' : ''}. <a href="#xe" style="color:inherit">Xem xe</a></p>` : ''}
-<div class="pan">${g.length ? `<table class="stack">${obHead}${g.map(([h, x]) => `<tbody><tr><th colspan="7">${h}: ${fmt(sum(x))} đ</th></tr>${x.map(obRow).join('')}</tbody>`).join('')}</table>` : `<p>Không có kỳ nào phải trả trong ${S.hz} ngày tới.</p>`}</div>
 <div class="two"><div><h2 style="margin-bottom:10px">Gốc đến hạn theo tháng</h2><div class="pan bars">${mk.map(k => `<div><span${k === 'Quá hạn' ? ' class="bad"' : ''}>${k === 'Quá hạn' ? k : k.split('-').reverse().join('/')}</span><span class="trk"><i class="${k === 'Quá hạn' ? 'o' : ''}" style="width:${mon[k] / mx * 100}%"></i></span><b class="r">${short(mon[k])}</b></div>`).join('') || '<p>Không còn dư nợ gốc.</p>'}</div></div>
 <div><h2 style="margin-bottom:10px">Khoản vay mới thêm</h2><div class="pan"><table>${ev.map(e => `<tr><td><b>${esc(e.l.code)}</b><small>${esc(bankName(e.l.bank))}, ${when(e.t)}</small></td><td class="r">${short(e.l.principal)}<small>hạn ${dueText(e.l)}</small></td></tr>`).join('') || '<tr><td>Chưa có.</td></tr>'}</table></div></div></div>`;
 };
@@ -179,7 +191,7 @@ const canNoti = () => 'Notification' in window && 'serviceWorker' in navigator;
 const dRemind = () => { const R = reminders(), on = canNoti() && Notification.permission === 'granted' && mem(NOTI) === '1';
   return shell('Nhắc nhở', `${R.g.map(([h, x]) => `<h3>${h}</h3><table class="rem"><tbody>${x.map(o => `<tr class="ln ${o.l ? bkc(o.l.bank) : 'b0'}"><td>${o.l ? `<button class="l code" data-act="detail" data-id="${esc(o.l.id)}">${esc(o.l.code)}</button>` : ''}<b>${esc(o.t)}</b><small>${esc(o.s)}</small></td><td class="r">${o.w}</td></tr>`).join('')}</tbody></table>`).join('') || '<p>Không có việc nào cần nhắc.</p>'}
 <h3>Thông báo trên máy này</h3>${!canNoti() ? '<p>Trình duyệt này không hiện được thông báo. Dùng lịch nhắc hạn trong mục Nhắc hạn, sao lưu.</p>' : `<p>${on ? 'Đang bật. Mỗi ngày nhắc một lần khi trang đang mở.' : Notification.permission === 'denied' ? 'Trình duyệt đang chặn thông báo của trang này. Mở lại trong cài đặt trang của trình duyệt.' : 'Hiện thông báo mỗi ngày một lần khi có kỳ phải trả trong 7 ngày. Thông báo không ghi số tiền hay khế ước.'} Khi trang đã đóng thì không nhắc được, nên vẫn cần tải lịch nhắc hạn vào điện thoại.</p>`}`, `<button data-act="ics">Tải lịch nhắc hạn</button>${canNoti() && Notification.permission !== 'denied' ? `<button class="p" data-act="noti">${on ? 'Tắt thông báo' : 'Bật thông báo'}</button>` : ''}`); };
-const notify = async (t, tag) => { try { if (!canNoti() || Notification.permission !== 'granted' || mem(NOTI) !== '1') return false; const r = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; await r.showNotification('Khoản vay BYD Vinh', { body: t, tag, lang: 'vi' }); return true; } catch { return false; } };
+const notify = async (t, tag) => { try { if (!canNoti() || Notification.permission !== 'granted' || mem(NOTI) !== '1') return false; const r = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; await r.showNotification('BYD SÔNG LAM', { body: t, tag, lang: 'vi' }); return true; } catch { return false; } };
 // Mỗi ngày một lần trên mỗi máy: mở bảng nhắc và hiện thông báo nếu có việc gấp
 const daily = () => {
   if (!ready() || S.f || document.hidden && mem(NOTI) !== '1') return; const R = reminders(); if (!R.hot.length) return;
@@ -423,11 +435,16 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => { const t = e.target; if (t.id === 'hz') S.hz = +t.value; else if (t.id === 'fb') S.fb = t.value; else if (t.id === 'fs') S.fs = t.value; else if (t.id === 'cs') S.cs = t.value; else if (t.id === 'cm') S.cm = t.value; else if (t.id === 'ck') S.ck = t.value; else return; render(); });
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id !== 'sf') return; if (!S.edit) return toast('Tài khoản này chỉ được xem, không được sửa.'); const pen = +$('#s-pen').value, ls = $('#s-hol').value.split('\n').map(x => x.trim()).filter(Boolean), hs = ls.map(x => { const m = x.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, 0)}-${m[1].padStart(2, 0)}` : ''; }), er = []; if (!(pen >= 100 && pen <= 150)) er.push('Lãi phạt phải từ 100 đến 150.'); hs.forEach((h, i) => C.validDate(h) || er.push(`Ngày ${ls[i]} không đúng dạng ngày/tháng/năm.`)); $('#s-er').innerHTML = list('Chưa lưu được:', er, 'e'); if (!er.length) busy(() => S.store.put('settings/main', { penalty: pen, holidays: [...new Set(hs)].sort() }), () => toast('Đã lưu cài đặt.')); });
-const route = () => { const h = location.hash.slice(1); S.view = ['tong-quan', 'khoan-vay', 'xe', 'ngan-hang', 'nhat-ky', 'cai-dat'].includes(h) ? h : 'tong-quan'; render(); };
-addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
+const route = () => { const h = location.hash.slice(1); S.view = ['tong-quan', 'phai-tra', 'khoan-vay', 'xe', 'ngan-hang', 'nhat-ky', 'cai-dat'].includes(h) ? h : 'tong-quan'; render(); };
+addEventListener('hashchange', () => { shut(); route(); scrollTo(0, 0); });
+// Đồng hồ theo giờ Hà Nội, dù máy đặt múi giờ khác
+const clk = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const clock = () => { const n = C.today(); $('#clk').innerHTML = `<b>${clk.format(new Date())}</b> <span>${DW[C.dow(n)]}, </span>${vn(n)}`; if (n !== S.now) tick(); };
+document.addEventListener('click', e => { const m = $('#menu'); if (m?.open && (!m.contains(e.target) || e.target.closest('a'))) shut(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#menu')?.open) { shut(); $('#menu summary').focus(); } });
 // Qua nửa đêm (giờ Việt Nam) thì tính lại số ngày
 const tick = () => { const n = C.today(); if (n !== S.now) { S.now = n; render(); if (S.f) ['detail', 'remind'].includes(S.f.type) ? drawDlg() : refresh(); daily(); } };
-setInterval(tick, 20000); document.addEventListener('visibilitychange', tick);
+setInterval(tick, 20000); clock(); setInterval(clock, 1000); document.addEventListener('visibilitychange', tick);
 addEventListener('beforeunload', e => { if (S.f?.dirty) e.preventDefault(); });
 
 // ---------- Khởi động ----------

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="vi"><head><meta charset="utf-8">
-<title>Khoản vay BYD Vinh</title>
+<title>BYD SÔNG LAM</title>
 <meta name="robots" content="noindex,nofollow">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self' 'sha256-NlIPViALwvNXrUbl8O/kOrXWVcQzqr8tRsN7x5eIDMk=';style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;font-src https://fonts.gstatic.com;img-src 'self' data:;connect-src 'self' https://api.github.com https://khoan-vay.quanghuyforwork.workers.dev;object-src 'none';base-uri 'none';form-action 'none'">
 <meta name="referrer" content="no-referrer">
@@ -29,6 +29,9 @@ button.l.code{display:block;padding:0;min-height:30px;text-align:left;font-weigh
 #tc .gh th{padding:12px 12px 12px 14px;font-size:15px;vertical-align:middle;background:color-mix(in srgb,var(--b) 13%,var(--pan));box-shadow:none}#tc .gh th:first-child{box-shadow:inset 4px 0 var(--b)}#tc .gh button.code{display:inline-block;margin-right:6px}
 .in{max-width:1680px;margin:auto;padding-inline:max(16px,1.6vw)}
 header{background:var(--top);color:#f4f0ea}
+#clk{font-size:14px;color:#cfc8bd;white-space:nowrap}#clk b{font-size:15px;color:#fff;font-weight:600}@media(max-width:1300px){#clk span{display:none}}
+#menu{position:relative}#menu summary{list-style:none;cursor:pointer;display:flex;align-items:center;min-height:44px;padding:6px 14px;font-size:14px;font-weight:500;border:1px solid #ffffff40;background:#ffffff14;border-radius:999px;white-space:nowrap}#menu summary::-webkit-details-marker{display:none}#menu summary::after{content:"";width:7px;height:7px;margin:-3px 0 0 9px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}#menu[open] summary::after{transform:translateY(3px) rotate(225deg)}#menu.on summary{border-color:#ff4d5e}
+#menu>div{position:absolute;right:0;top:calc(100% + 8px);min-width:230px;padding:6px;background:var(--pan);color:var(--ink);border-radius:14px;box-shadow:0 14px 40px #0005;z-index:8}#menu a{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:8px 12px;border-radius:9px;color:inherit;text-decoration:none}#menu a:hover{background:var(--bg)}#menu a[aria-current]{font-weight:600;background:var(--redbg)}
 header .in{display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;padding-block:10px}
 header b{font-size:17px}
 nav{scrollbar-width:none;display:flex;gap:2px;overflow-x:auto;flex:1}
@@ -93,7 +96,7 @@ h3{font-size:17px;margin:20px 0 8px}
 body:not(.can) :is([data-act=newloan],[data-act=newbank],[data-act=editbank],[data-act=edit],[data-act=pay],[data-act=void],[data-act=del],[data-act=undel],[data-act=sold],.own){display:none!important}
 .sum td{border-top:1px solid var(--ink)}
 tbody tr{transition:background .18s}@media(hover:hover){.pan tbody tr:has(td):hover{background:light-dark(#faf7f5,#2a2d32)}}
-@media(prefers-reduced-motion:no-preference){
+@media(prefers-reduced-motion:no-preference){#menu[open]>div{animation:din .2s var(--ease)}
 @keyframes up{from{opacity:0;transform:translateY(14px)}}@keyframes grow{from{transform:scaleX(0)}}@keyframes drive{from{transform:translateX(-130px)}}@keyframes spin{from{transform:rotate(-720deg)}}@keyframes pop{from{opacity:0;transform:translateX(-50%) scale(.3)}}@keyframes din{from{opacity:0;transform:translateY(22px) scale(.98)}}@keyframes dout{to{opacity:0;transform:translateY(12px) scale(.98)}}@keyframes fade{from{opacity:0}}@keyframes beat{50%{opacity:.45}}
 .enter>*{animation:up .5s var(--ease) backwards}.enter>:nth-child(2){animation-delay:.06s}.enter>:nth-child(3){animation-delay:.12s}.enter>:nth-child(4){animation-delay:.18s}.enter>:nth-child(5){animation-delay:.24s}
 .enter .trk i{transform-origin:left;animation:grow .9s .3s var(--ease) backwards}
@@ -102,12 +105,12 @@ dialog[open]{animation:din .3s var(--ease)}dialog[open]::backdrop{animation:fade
 .load{animation:beat 1.2s infinite}html{scroll-behavior:smooth}}
 @media(min-width:601px){#tl{min-width:1280px;font-size:13.7px}#tl td small{font-size:13px}#tl .mod{font-size:13px;padding-inline:6px 8px}#tl td.hl b{font-size:15px}#tl :is(th,td){padding-right:8px}#tl td:nth-child(6){min-width:112px}#tl td:nth-child(3){min-width:110px}#tl td:nth-child(3) small{white-space:nowrap}#tl td:first-child{white-space:nowrap}#tl td.r,#tl td:nth-child(9) small{white-space:nowrap}#tl :is(th,td):nth-child(9),#tc :is(td,thead th):nth-child(5){padding-left:14px}#tl :is(th,td):first-child{position:sticky;left:0;background:var(--pan);z-index:1}#tl thead th{white-space:normal}}
 @media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}.row.c{grid-template-columns:1fr 1fr}}
-@media(max-width:600px){.fig{grid-template-columns:1fr 1fr}.fig strong{font-size:18px}.nv{flex-basis:100%;order:3}#acc{margin-left:auto}header .in{padding-block:8px 0}.pin small{display:none}.car{width:64px;top:18px}.g{grid-template-columns:minmax(0,1fr)}.row.d,.row.i{grid-template-columns:minmax(0,1fr)}.bar input,.bar select{flex:1 1 140px}
+@media(max-width:600px){.fig{grid-template-columns:1fr 1fr}.fig strong{font-size:16px}.nv{flex-basis:100%;order:3}#acc .s,#menu summary{min-height:44px!important;padding-inline:10px!important}header .in{column-gap:8px}#acc{gap:6px!important}#acc:empty{display:none}#clk{margin-left:auto;font-size:13px}#clk b{font-size:14px}#clk span{display:none}#acc{order:2;flex-basis:100%;justify-content:flex-end}header .in{padding-block:8px 0}.pin small{display:none}.car{width:64px;top:18px}.g{grid-template-columns:minmax(0,1fr)}.row.d,.row.i{grid-template-columns:minmax(0,1fr)}.bar input,.bar select{flex:1 1 140px}
 table{font-size:15px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mut);font-size:14px}.stack td:empty{display:none}.stack tbody th{border:0;padding:8px 0}.stack .ln{border-left:4px solid var(--b);padding-left:10px}.ln>td:first-child{box-shadow:none;padding-left:0}#tl .hl{padding:4px 8px 4px 8em;margin-left:-8px;border-radius:8px}#tc .gh{padding:0}#tc .gh th{padding:8px 12px;text-align:left}#tc .gh th:not(:first-child){padding-top:0}.pd{justify-content:flex-start}.pg{max-width:180px}button.l.code{display:block}#tl td{padding-block:3px}#tl .gh{border-left:4px solid var(--b);background:color-mix(in srgb,var(--b) 13%,var(--pan));padding-left:10px}#acc .s{padding:4px 10px;min-height:40px}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head><body>
-<header><div class="in"><b>Khoản vay BYD Vinh</b><div class="nv"><nav id="navw"><span id="nav"></span><span id="ink"></span></nav></div><span id="acc"></span></div></header>
+<header><div class="in"><b>BYD SÔNG LAM</b><time id="clk" title="Giờ Hà Nội (GMT+7)"></time><div class="nv"><nav id="navw"><span id="nav"></span><span id="ink"></span></nav></div><span id="acc"></span></div></header>
 <div id="hero" hidden></div>
 <main class="in"><div id="conn"></div><div id="view"><p class="load">Đang tải dữ liệu…</p></div><p id="upd" class="sm"></p></main>
 <dialog id="dlg"></dialog>
