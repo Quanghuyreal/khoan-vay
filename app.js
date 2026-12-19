@@ -72,8 +72,8 @@ const render = () => {
   const up = S.store?.updated(); $('#upd').textContent = up ? `Dữ liệu cập nhật lúc ${when(up)}.` : '';
   if (!ready()) { $('#hero').hidden = true; if (S.err) $('#view').innerHTML = ''; return; }
   calcAll();
-  const due = openObs(), hot = due.filter(o => o.safeIn <= 3).length, unseen = events().filter(e => e.t > seenAt() && /^Thêm khoản vay/.test(e.a)).length;
-  const N = [['tong-quan', 'Tổng quan'], ['khoan-vay', 'Khoản vay'], ['xe', 'Xe thế chấp'], ['ngan-hang', 'Ngân hàng']], M = [['phai-tra', 'Việc phải trả', hot], ['nhat-ky', 'Nhật ký', S.view === 'nhat-ky' ? 0 : unseen], ['cai-dat', 'Nhắc hạn, sao lưu']];
+  const due = openObs(), unseen = events().filter(e => e.t > seenAt() && /^Thêm khoản vay/.test(e.a)).length;
+  const N = [['tong-quan', 'Tổng quan'], ['khoan-vay', 'Khoản vay'], ['xe', 'Xe thế chấp'], ['ngan-hang', 'Ngân hàng']], M = [['tinh-hinh', 'Tình hình khoản vay'], ['nhat-ky', 'Nhật ký', S.view === 'nhat-ky' ? 0 : unseen], ['cai-dat', 'Nhắc hạn, sao lưu']];
   const link = ([h, t, n]) => `<a href="#${h}"${S.view === h ? ' aria-current="page"' : ''}>${t}${n ? `<i>${n}</i>` : ''}</a>`, mn = M.reduce((t, x) => t + (x[2] || 0), 0);
   $('#nav').innerHTML = N.map(link).join('');
   setAcc(`${bell(reminders().n)}${out}<details id="menu"${M.some(x => x[0] === S.view) ? ' class="on"' : ''}><summary>Menu${mn ? `<i>${mn}</i>` : ''}</summary><div>${M.map(link).join('')}</div></details>`);
@@ -81,7 +81,7 @@ const render = () => {
   $('#hero').hidden = S.view !== 'tong-quan';
   const a = document.activeElement, keep = a?.id && $('#view').contains(a) ? [a.id, a.selectionStart] : 0;
   const go = S.shown !== S.view; S.shown = S.view; $('#view').classList.toggle('enter', go); $('#hero').classList.toggle('enter', go);
-  $('#view').innerHTML = { 'tong-quan': vHome, 'phai-tra': vDue, 'khoan-vay': vLoans, xe: vCars, 'ngan-hang': vBanks, 'nhat-ky': vLog, 'cai-dat': vSet }[S.view](due);
+  $('#view').innerHTML = { 'tong-quan': vHome, 'tinh-hinh': vState, 'khoan-vay': vLoans, xe: vCars, 'ngan-hang': vBanks, 'nhat-ky': vLog, 'cai-dat': vSet }[S.view](due);
   if (keep) { const e = document.getElementById(keep[0]); e?.focus({ preventScroll: true }); if (keep[1] != null && e?.setSelectionRange) try { e.setSelectionRange(keep[1], keep[1]); } catch {} }
   if (go) { if (!calm && S.view === 'tong-quan') countUp(); }
   ink();
@@ -98,19 +98,15 @@ const CAR = '<svg viewBox="0 0 92 36" aria-hidden="true"><path d="M4 25c0-6 3-8 
 const road = due => { const m = {}; for (const o of due) if (o.safeIn <= 30) { const d = Math.max(0, o.safeIn); (m[d] ||= { s: 0, n: 0, late: false, at: C.add(S.now, d) }); m[d].s += o.left; m[d].n++; if (o.days) m[d].late = true; } let last = -99;
   return `<div class="road" role="img" aria-label="Các ngày phải trả trong 30 ngày tới"><span class="car">${CAR}</span>${Object.entries(m).filter(([d]) => +d > 0).map(([d, x], i) => { const p = 8 + d / 30 * 88, lab = p - last >= 17; if (lab) last = p; return `<span class="pin${d <= 3 ? ' hot' : ''}" style="left:${p}%;animation-delay:${.25 + i * .07}s" title="${wd(x.at)}: ${fmt(x.s)} đ"><i></i>${lab ? `<b>${vn(x.at).slice(0, 5)}</b><small>${short(x.s)}</small>` : ''}</span>`; }).join('')}</div>`; };
 
-const obRow = o => `<tr class="ln ${bkc(o.l.bank)}"><td><b>${wd(o.days ? o.due : o.safe)}</b>${o.off && !o.days ? `<small>Đến hạn ${vn(o.due)}, trùng ${o.off}</small>` : ''}</td>
-<td><button class="l" style="padding:0;min-height:0;text-align:left" data-act="detail" data-id="${esc(o.l.id)}">${esc(o.l.code)}</button>${bk(o.l.bank)}</td>
-<td>${carNo(o.l)}</td><td>${obText(o)}${o.kind === 'l' && !o.paid ? '<small>tạm tính</small>' : ''}</td><td class="r"><b>${fmt(o.left)}</b></td>
-<td>${inText(o)}${o.days && o.l.c.jump ? `<small>Lên nhóm ${o.l.c.jump.group} ngày ${vn(o.l.c.jump.date)}</small>` : ''}</td>
-<td class="r"><button class="s" data-act="pay" data-id="${esc(o.l.id)}" data-k="${esc(o.key)}">Ghi trả</button></td></tr>`;
-const obHead = '<thead><tr><th>Trả chậm nhất</th><th>Khế ước</th><th>Số xe</th><th>Khoản</th><th class="r">Số tiền (đ)</th><th>Thời hạn</th><th></th></tr></thead>';
-
-// Danh sách mọi kỳ phải trả, mở từ menu
+// Mỗi ngày phải trả là một thẻ: ô lịch, tổng tiền trong ngày, rồi từng khế ước
+const obRow = o => `<li class="ob ${bkc(o.l.bank)}"><div><button class="l code" data-act="detail" data-id="${esc(o.l.id)}">${esc(o.l.code)}</button>${bk(o.l.bank)}</div><div>${carNo(o.l)}</div><div><b>${o.kind === 'g' ? 'Trả gốc' : 'Trả lãi'}</b><small>${o.kind === 'g' ? `đến hạn ${vn(o.due)}` : `${vn(o.start)} – ${vn(o.due)}`}</small>${o.off && !o.days ? `<small>Đến hạn ${vn(o.due)}, trùng ${o.off}</small>` : ''}${o.days && o.l.c.jump ? `<small class="bad">Lên nhóm ${o.l.c.jump.group} ngày ${vn(o.l.c.jump.date)}</small>` : ''}</div><div class="r"><strong>${fmt(o.left)} đ</strong>${o.kind === 'l' && !o.paid ? '<small>tạm tính</small>' : ''}</div><button class="s" data-act="pay" data-id="${esc(o.l.id)}" data-k="${esc(o.key)}">Ghi trả</button></li>`;
 const vDue = due => {
-  const od = due.filter(o => o.days), now0 = due.filter(o => !o.days && o.safeIn <= 0), wk = due.filter(o => !o.days && o.safeIn > 0 && o.safeIn <= 7), sum = x => x.reduce((t, o) => t + o.left, 0);
-  const g = [['Quá hạn', od], ['Phải trả hôm nay', now0], ['Trong 3 ngày tới', wk.filter(o => o.safeIn <= 3)], ['Từ 4 đến 7 ngày', wk.filter(o => o.safeIn > 3)], [S.hz > 999 ? 'Sau 7 ngày' : `Từ 8 đến ${S.hz} ngày`, due.filter(o => o.safeIn > 7 && o.safeIn <= S.hz)]].filter(x => x[1].length);
-  return `<div class="bar"><h2>Việc phải trả</h2><select id="hz" aria-label="Khoảng thời gian">${[30, 60, 90, 3650].map(n => `<option value="${n}"${S.hz === n ? ' selected' : ''}>${n > 999 ? 'Tất cả các kỳ' : `Trong ${n} ngày`}</option>`).join('')}</select></div>
-<div class="pan">${g.length ? `<table class="stack">${obHead}${g.map(([h, x]) => `<tbody><tr><th colspan="7">${h}: ${fmt(sum(x))} đ</th></tr>${x.map(obRow).join('')}</tbody>`).join('')}</table>` : `<p>Không có kỳ nào phải trả trong ${S.hz} ngày tới.</p>`}</div>`;
+  const sum = x => x.reduce((t, o) => t + o.left, 0), m = new Map();
+  for (const o of due) if (o.safeIn <= S.hz) { const k = o.days ? o.due : o.safe; m.has(k) ? m.get(k).push(o) : m.set(k, [o]); }
+  const blind = S.L.filter(l => !l.c.closed && !l.i.known), g = [...m].sort((a, b) => a[0] < b[0] ? -1 : 1);
+  return `<div class="bar"><h2>Việc phải trả</h2><select id="hz" aria-label="Khoảng thời gian">${[30, 60, 90, 3650].map(n => `<option value="${n}"${S.hz === n ? ' selected' : ''}>${n > 999 ? 'Tất cả các kỳ' : `Trong ${n} ngày`}</option>`).join('')}</select><button class="p" data-act="newloan">Thêm khoản vay</button></div>
+${blind.length ? `<p class="note">Danh sách chưa gồm tiền lãi của ${blind.length} khoản (${[...new Set(blind.map(l => esc(bankName(l.bank))))].join(', ')}) vì chưa có ngày trả lãi.</p>` : ''}
+${g.map(([k, x]) => { const late = x.some(o => o.days), n = Math.min(...x.map(o => o.safeIn)); return `<section class="day ${late || n <= 3 ? 'u3' : n <= 7 ? 'u2' : 'u1'}"><div class="cal"><span>Tháng ${+k.slice(5, 7)}</span><b>${+k.slice(8)}</b><small>${k.slice(0, 4)}</small></div><div class="dayb"><div class="dayh"><h3>${DW[C.dow(k)]}${x.length > 1 ? `, ${x.length} kỳ` : ''}</h3>${inText(x[0])}<strong>${fmt(sum(x))} đ</strong></div><ul>${x.map(obRow).join('')}</ul></div></section>`; }).join('') || `<div class="pan"><p>${S.hz > 999 ? 'Không còn kỳ nào phải trả.' : `Không có kỳ nào phải trả trong ${S.hz} ngày tới.`}</p></div>`}`;
 };
 
 const vHome = due => {
@@ -123,16 +119,22 @@ const vHome = due => {
   const p = od.length ? (jump ? `Sớm nhất nhảy lên nhóm ${jump.group} vào ${wd(jump.date)} nếu chưa trả.` : 'Trả ngay và giữ chứng từ.') : now0.length ? 'Trả ngay trong hôm nay để không bị quá hạn.' : due[0] ? `Kỳ gần nhất: ${wd(due[0].safe)}, ${fmt(due[0].left)} đ, khế ước ${esc(due[0].l.code)}.` : 'Mọi khoản vay bạn nhập sẽ được theo dõi hạn trả tại đây.';
   H.innerHTML = `<div class="in"><h1>${t}</h1><p>${p}</p>${S.L.length ? road(due) : ''}<div class="fig"><div><span>Tổng dư nợ gốc</span><strong data-n="${op.reduce((t, l) => t + l.c.balance, 0)}">${fmt(op.reduce((t, l) => t + l.c.balance, 0))} đ</strong></div><div><span>Phải trả đến hết 30 ngày tới</span><strong data-n="${sum(m30)}">${fmt(sum(m30))} đ</strong></div><div><span>Khoản đang vay</span><strong>${op.length}</strong></div>${top > 1 ? `<div><span>Nhóm nợ cao nhất (ước tính)</span><strong>Nhóm ${top}</strong></div>` : `<div><span>${op.some(l => !l.i.known) ? 'Lãi đến hôm nay, gồm khoản chưa rõ đã trả' : 'Lãi chưa trả đến hôm nay'}</span><strong>${fmt(op.reduce((t, l) => t + l.i.now, 0))} đ</strong></div>`}</div></div>`;
   if (!S.L.length) return `<div class="pan emp"><h2>Bắt đầu theo dõi</h2><ol><li>Thêm ngân hàng đang cho đại lý vay, kèm hạn mức và ngày trả lãi hằng tháng.</li><li>Nhập từng khế ước nhận nợ: ngày giải ngân, ngày đến hạn, số tiền, lãi suất và số từng xe.</li><li>Mỗi khi ngân hàng thu tiền, bấm Ghi trả để cập nhật dư nợ và nhóm nợ.</li></ol><div class="bar">${S.banks.length ? '<button class="p" data-act="newloan">Thêm khoản vay</button>' : '<button class="p" data-act="newbank">Thêm ngân hàng</button>'}</div></div>`;
-  // Dư gốc đến hạn theo tháng
-  const mon = {}; for (const o of due) if (o.kind === 'g') { const k = o.due < S.now ? 'Quá hạn' : o.due.slice(0, 7); mon[k] = (mon[k] || 0) + o.left; }
-  const mk = Object.keys(mon).sort((a, b) => a === 'Quá hạn' ? -1 : b === 'Quá hạn' ? 1 : a < b ? -1 : 1).slice(0, 8), mx = Math.max(1, ...mk.map(k => mon[k]));
+  return vDue(due);
+};
+
+// Tình hình khoản vay, mở từ menu
+const vState = due => {
+  const op = S.L.filter(l => !l.c.closed).sort((a, b) => a.due < b.due ? -1 : 1);
+  const mon = {}; for (const o of due) if (o.kind === 'g') { const k = o.due < S.now ? 'Quá hạn' : o.due.slice(0, 7), m = mon[k] ||= { s: 0, b: {} }; m.s += o.left; m.b[o.l.bank] = (m.b[o.l.bank] || 0) + o.left; }
+  const mk = Object.keys(mon).sort((a, b) => a === 'Quá hạn' ? -1 : b === 'Quá hạn' ? 1 : a < b ? -1 : 1).slice(0, 8), mx = Math.max(1, ...mk.map(k => mon[k].s));
   const ev = events().filter(e => /^Thêm khoản vay/.test(e.a) && !e.l.deleted).slice(0, 5), sold = carList().filter(c => c.st === 'sold');
   return `<div class="bar"><h2>Tình hình khoản vay</h2><button class="p" data-act="newloan">Thêm khoản vay</button></div>
 ${(x => x.length ? `<details class="note e"><summary><b>${x.length} khoản đang vay còn thiếu thông tin, ${x.reduce((t, l) => t + C.liveCars(l).filter(c => !c.vin).length, 0)} xe chưa có số.</b> Bấm để xem</summary><ul>${x.map(l => `<li><button class="l" style="padding:0;min-height:0" data-act="detail" data-id="${esc(l.id)}">${esc(l.code)}</button>: ${esc(C.gaps(l).join(' '))}</li>`).join('')}</ul></details>` : '')(op.filter(l => C.gaps(l).length))}
 ${S.dups.map(d => `<p class="note${d.hard ? ' e' : ''}"><b>${d.kind === 'code' ? 'Trùng khế ước' : d.hard ? 'Trùng xe' : 'Xe từng vay ở khế ước khác'}: ${esc(d.key)}.</b> Có ở ${d.loans.map(l => `${esc(l.code)} (${esc(bankName(l.bank))}, ${fmt(l.principal)} đ)`).join(', ')}.</p>`).join('')}
 ${sold.length ? `<p class="note">${sold.length} xe đã bán nhưng chưa trả nợ ngân hàng: ${sold.slice(0, 4).map(c => esc(c.vin)).join(', ')}${sold.length > 4 ? '…' : ''}. <a href="#xe" style="color:inherit">Xem xe</a></p>` : ''}
-<div class="two"><div><h2 style="margin-bottom:10px">Gốc đến hạn theo tháng</h2><div class="pan bars">${mk.map(k => `<div><span${k === 'Quá hạn' ? ' class="bad"' : ''}>${k === 'Quá hạn' ? k : k.split('-').reverse().join('/')}</span><span class="trk"><i class="${k === 'Quá hạn' ? 'o' : ''}" style="width:${mon[k] / mx * 100}%"></i></span><b class="r">${short(mon[k])}</b></div>`).join('') || '<p>Không còn dư nợ gốc.</p>'}</div></div>
-<div><h2 style="margin-bottom:10px">Khoản vay mới thêm</h2><div class="pan"><table>${ev.map(e => `<tr><td><b>${esc(e.l.code)}</b><small>${esc(bankName(e.l.bank))}, ${when(e.t)}</small></td><td class="r">${short(e.l.principal)}<small>hạn ${dueText(e.l)}</small></td></tr>`).join('') || '<tr><td>Chưa có.</td></tr>'}</table></div></div></div>`;
+<h2 class="sub">Còn bao lâu đến hạn trả gốc</h2><div class="pan terms">${op.map(l => { const d = C.diff(S.now, l.due), all = Math.max(1, C.diff(l.start, l.due)), p = Math.max(0, Math.min(100, (all - d) / all * 100)); return `<div class="tm ${bkc(l.bank)}"><div><button class="l code" data-act="detail" data-id="${esc(l.id)}">${esc(l.code)}</button>${bk(l.bank)}</div><div class="ti"><span class="trk" role="img" aria-label="Đã qua ${Math.floor(p)}% thời hạn vay"><i style="width:${p}%"></i></span><span class="pd"><small>${startText(l)}</small><small>${dueText(l)}</small></span></div><b class="${d <= 7 ? 'bad' : d <= 30 ? 'wrn' : ''}">${d < 0 ? `Quá ${-d} ngày` : d ? `Còn ${d} ngày` : 'Hôm nay'}</b><strong class="r">${fmt(l.c.balance)} đ</strong></div>`; }).join('') || '<p>Không còn khoản nào đang vay.</p>'}</div>
+<div class="two"><div><h2 class="sub">Gốc đến hạn theo tháng</h2><div class="pan bars">${mk.map(k => `<div><span${k === 'Quá hạn' ? ' class="bad"' : ''}>${k === 'Quá hạn' ? k : k.split('-').reverse().join('/')}</span><span><span class="trk">${Object.entries(mon[k].b).map(([b, v]) => `<i class="${bkc(b)}" style="width:${v / mx * 100}%" title="${esc(bankName(b))}: ${fmt(v)} đ"></i>`).join('')}</span><span class="leg">${Object.entries(mon[k].b).map(([b, v]) => `<small class="${bkc(b)}">${esc(bankName(b))} ${short(v)}</small>`).join('')}</span></span><b class="r">${short(mon[k].s)}</b></div>`).join('') || '<p>Không còn dư nợ gốc.</p>'}</div></div>
+<div><h2 class="sub">Khoản vay mới thêm</h2><div class="pan"><table>${ev.map(e => `<tr><td><b>${esc(e.l.code)}</b><small>${esc(bankName(e.l.bank))}, ${when(e.t)}</small></td><td class="r">${short(e.l.principal)}<small>hạn ${dueText(e.l)}</small></td></tr>`).join('') || '<tr><td>Chưa có.</td></tr>'}</table></div></div></div>`;
 };
 
 const loanRows = () => { const q = S.q.trim().toLowerCase(); return S.L.filter(l => (!S.fb || l.bank === S.fb) && (S.fs === 'all' || (S.fs === 'open') === !l.c.closed) && (!q || [l.code, bankName(l.bank), l.note, ...C.liveCars(l).flatMap(c => [c.vin, c.model])].join(' ').toLowerCase().includes(q))).sort((a, b) => (a.c.next?.due || '9') < (b.c.next?.due || '9') ? -1 : 1); };
@@ -435,11 +437,11 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => { const t = e.target; if (t.id === 'hz') S.hz = +t.value; else if (t.id === 'fb') S.fb = t.value; else if (t.id === 'fs') S.fs = t.value; else if (t.id === 'cs') S.cs = t.value; else if (t.id === 'cm') S.cm = t.value; else if (t.id === 'ck') S.ck = t.value; else return; render(); });
 document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id !== 'sf') return; if (!S.edit) return toast('Tài khoản này chỉ được xem, không được sửa.'); const pen = +$('#s-pen').value, ls = $('#s-hol').value.split('\n').map(x => x.trim()).filter(Boolean), hs = ls.map(x => { const m = x.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, 0)}-${m[1].padStart(2, 0)}` : ''; }), er = []; if (!(pen >= 100 && pen <= 150)) er.push('Lãi phạt phải từ 100 đến 150.'); hs.forEach((h, i) => C.validDate(h) || er.push(`Ngày ${ls[i]} không đúng dạng ngày/tháng/năm.`)); $('#s-er').innerHTML = list('Chưa lưu được:', er, 'e'); if (!er.length) busy(() => S.store.put('settings/main', { penalty: pen, holidays: [...new Set(hs)].sort() }), () => toast('Đã lưu cài đặt.')); });
-const route = () => { const h = location.hash.slice(1); S.view = ['tong-quan', 'phai-tra', 'khoan-vay', 'xe', 'ngan-hang', 'nhat-ky', 'cai-dat'].includes(h) ? h : 'tong-quan'; render(); };
+const route = () => { const h = location.hash.slice(1); S.view = ['tong-quan', 'tinh-hinh', 'khoan-vay', 'xe', 'ngan-hang', 'nhat-ky', 'cai-dat'].includes(h) ? h : 'tong-quan'; render(); };
 addEventListener('hashchange', () => { shut(); route(); scrollTo(0, 0); });
 // Đồng hồ theo giờ Hà Nội, dù máy đặt múi giờ khác
 const clk = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-const clock = () => { const n = C.today(); $('#clk').innerHTML = `<b>${clk.format(new Date())}</b> <span>${DW[C.dow(n)]}, </span>${vn(n)}`; if (n !== S.now) tick(); };
+const clock = () => { const n = C.today(); $('#clk').innerHTML = `<b>${clk.format(new Date())}</b><small><span>${DW[C.dow(n)]}, </span>${vn(n)}</small>`; if (n !== S.now) tick(); };
 document.addEventListener('click', e => { const m = $('#menu'); if (m?.open && (!m.contains(e.target) || e.target.closest('a'))) shut(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#menu')?.open) { shut(); $('#menu summary').focus(); } });
 // Qua nửa đêm (giờ Việt Nam) thì tính lại số ngày
