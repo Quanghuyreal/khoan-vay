@@ -4,7 +4,7 @@
    - Chủ kho đăng nhập bằng mã GitHub có quyền ghi: xem và sửa được. GitHub kiểm tra quyền, không phải trang này.
    - Mỗi lần lưu là một commit, nên xem lại và khôi phục được mọi phiên bản. */
 const Store = (() => {
-  const SRV = ''; // địa chỉ máy chủ tài khoản
+  const SRV = 'https://khoan-vay.quanghuyforwork.workers.dev'; // địa chỉ máy chủ tài khoản
   const BR = 'main', FILE = 'data.json', KEY = 'byd-khoan-vay-ma';
   const where = () => {
     if (window.GH) return window.GH;
