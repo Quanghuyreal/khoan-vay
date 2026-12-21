@@ -417,7 +417,7 @@ const report = () => {
   // Ngày lập nằm trên người ký cuối. Chữ ký chia đều theo chiều ngang, sửa trong Nhắc hạn, sao lưu
   const sg = (S.set.sign || []).slice(0, 5), dc = sg.length > 1 ? Math.round((sg.length - 1) * cols.length / sg.length) : 10; rows.push([]); rows.push(wide(wd(S.now), 'mid', dc)); merge.push(`${L(dc)}${rows.length}:O${rows.length}`);
   if (sg.length) { const w = cols.length / sg.length, at = i => Math.round(i * w), put = (r, k, s) => { const o = Array(cols.length).fill(null); sg.forEach((x, i) => { o[at(i)] = c(x[k], s); merge.push(`${L(at(i))}${r}:${L(at(i + 1) - 1)}${r}`); }); return o; }; rows.push([]); rows.push(put(rows.length + 1, 'role', 'sign')); rows.push([], [], []); rows.push(put(rows.length + 1, 'name', 'name')); }
-  file(`Báo cáo ngân hàng BYD - ${vn(S.now).replaceAll('/', '.')}.xlsx`, Excel.make([{ name: 'Khoản vay', cols: cols.map(x => x[1]), rows, merge, freeze: top, repeat: top }]));
+  file(`Báo cáo ngân hàng BYD - ${vn(S.now).replaceAll('/', '.')}.xlsx`, Excel.make([{ name: 'Khoản vay', cols: cols.map(x => x[1]), rows, merge, repeat: top }]));
 };
 
 // ---------- Sự kiện ----------
