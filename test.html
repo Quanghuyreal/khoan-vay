@@ -87,5 +87,11 @@ for(let k=0;k<400;k++){const st=C.add('2026-01-01',rnd(400)),len=20+rnd(700),pr=
 {const b={code:'K',bank:'v',start:'2026-09-24',due:'2027-03-24',principal:1e9,rate:7.3,basis:365,intMode:'monthly',intDay:25,mode:'bullet',rates:[],payments:{},cars:{}};
 const q=C.calc({...b,intFrom:'2026-11-25'},'2026-12-19');eq('lãi từ mốc đã trả',q.open[0].due+' '+q.open[0].left,'2026-12-25 6000000');eq('không báo quá hạn kỳ cũ',q.days,0);
 eq('chưa rõ lãi',C.calc({...b,intMode:'none'},'2026-12-19').obs.map(o=>o.kind).join(),'g');eq('thiếu xe',C.gaps(b),['Chưa có số xe.']);eq('đã xác nhận',C.gaps({...b,check:{due:''},cars:{x:{vin:'A'}}}),[]);}
+{// Ngày trả lãi 22/11/2026 là Chủ nhật, ngân hàng chốt lãi ngày 23/11
+const b={code:'N',bank:'v',start:'2026-10-05',due:'2027-03-29',principal:1e9,rate:7.3,basis:365,intMode:'monthly',intDay:22,mode:'bullet',rates:[],cars:{},payments:{a:{date:'2026-10-22',principal:0,interest:{'2026-10-05':{amt:3400000,full:true}}},b:{date:'2026-11-23',principal:0,interest:{'2026-10-22':{amt:6400000,full:true,to:'2026-11-23'}}}}};
+const c=C.calc(b,'2026-12-21');eq('chốt lãi sau ngày nghỉ',[c.open[0].start,c.open[0].due,c.open[0].left,c.maxLate,c.orphans.length,c.group],['2026-11-23','2026-12-22',5800000,0,0,1]);
+eq('kỳ đã chốt',c.obs.filter(o=>o.kind=='l').slice(0,2).map(o=>[o.due,o.amount,o.est,o.left]),[['2026-10-22',3400000,3400000,0],['2026-11-23',6400000,6400000,0]]);
+eq('lãi cộng dồn sau ngày nghỉ',C.accrued(b,c,'2026-12-21').now,5600000);
+eq('quá hạn đếm từ ngày trả',C.calc(b,'2026-12-24').days,2);}
 o.textContent=ok+' đạt, '+bad.length+' lỗi\n'+bad.slice(0,30).join('\n');
 </script>

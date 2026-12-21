@@ -154,8 +154,10 @@ const Core = (() => {
     let a = loan.intFrom > loan.start ? loan.intFrom : loan.start;   // lãi trước ngày này đã trả xong
     for (const d of interestDates(loan)) {
       if (a >= end) break; if (d <= a) continue;
-      const b = d < end ? d : end, est = Math.round(interest(loan, pays, a, b));
       const mine = pays.filter(p => p.interest && p.interest[a]);
+      // Kỳ rơi vào ngày nghỉ, ngân hàng thu và chốt lãi vào ngày làm việc sau: "to" là ngày chốt thật, kỳ kế tiếp tính từ đó
+      const to = mine.map(p => p.interest[a].to).find(t => t > d && t <= end && diff(d, t) <= 15);
+      const b = to || (d < end ? d : end), est = Math.round(interest(loan, pays, a, b));
       const got = mine.reduce((t, p) => t + p.interest[a].amt, 0), full = mine.some(p => p.interest[a].full);
       const amount = full ? got : est, left = Math.max(0, amount - got);
       if (amount > 0 || got > 0 || full) obs.push({ kind: 'l', key: 'l' + a, start: a, due: b, amount, est, paid: got, left, settled: left ? null : mine.length ? mine[mine.length - 1].date : b });
