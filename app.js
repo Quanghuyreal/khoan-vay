@@ -72,7 +72,7 @@ const render = () => {
     setAcc(''); $('#view').innerHTML = `<div class="gate pan">${CAR}<h1>BYD SÔNG LAM</h1><p>Dữ liệu nội bộ. Chỉ người có tài khoản mới xem được.</p><div class="bar" style="justify-content:center"><button class="p" data-act="login">Đăng nhập</button><button data-act="signup">Tạo tài khoản</button></div></div>`; return;
   }
   const bell = n => `<button class="s" data-act="remind" title="Kỳ quá hạn hoặc phải trả trong 7 ngày, gốc đến hạn trong 30 ngày, hạn mức sắp hết">Nhắc nhở${n ? ` <i>${n}</i>` : ''}</button>`;
-  const out = S.local ? '' : `<span>${S.edit ? '' : 'Chỉ xem'}</span><button class="s" data-act="logout">Đăng xuất</button>`;
+  const out = S.local ? '' : `${S.edit ? '' : '<span>Chỉ xem</span>'}<button class="s" data-act="logout">Đăng xuất</button>`;
   if (!ready()) setAcc(out);
   const up = S.store?.updated(); $('#upd').textContent = up ? `Dữ liệu cập nhật lúc ${when(up)}.` : '';
   if (!ready()) { $('#hero').hidden = true; if (S.err) $('#view').innerHTML = ''; return; }
@@ -118,7 +118,7 @@ ${g.map(([k, x]) => { const late = x.some(o => o.days), n = Math.min(...x.map(o 
 };
 
 const vHome = due => {
-  const H = $('#hero'), od = due.filter(o => o.days), now0 = due.filter(o => !o.days && o.safeIn <= 0), near = due.filter(o => o.safe === due[0].safe);
+  const H = $('#hero'), od = due.filter(o => o.days), now0 = due.filter(o => !o.days && o.safeIn <= 0), near = due.length ? due.filter(o => o.safe === due[0].safe) : [];
   const sum = x => x.reduce((t, o) => t + o.left, 0), op = S.L.filter(l => !l.c.closed), top = Math.max(0, ...op.map(l => l.c.group));
   const m30 = due.filter(o => o.safeIn <= 30);
   H.className = od.length || now0.length ? 'bad' : '';
