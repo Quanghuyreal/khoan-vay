@@ -417,7 +417,7 @@ const report = () => {
   rows.push(line('Tổng cộng', op.length, (i, v) => c(v, 'tNum', subs.map(r => L(i) + r).join('+')), op));
   // Chữ ký: chia đều theo chiều ngang, sửa trong Nhắc hạn, sao lưu
   const sg = (S.set.sign || []).slice(0, 5), merge = []; if (sg.length) { const w = cols.length / sg.length, at = i => Math.round(i * w), put = (r, k, s) => { const o = Array(cols.length).fill(null); sg.forEach((x, i) => { o[at(i)] = c(x[k], s); merge.push(`${L(at(i))}${r}:${L(at(i + 1) - 1)}${r}`); }); return o; }; rows.push([]); rows.push(put(rows.length + 1, 'role', 'sign')); rows.push([], [], []); rows.push(put(rows.length + 1, 'name', 'name')); }
-  file(`Bao-cao-vay-BYD-Song-Lam-${S.now}-${p.hour}${p.minute}.xlsx`, Excel.make([{ name: 'Khoản vay', cols: cols.map(x => x[1]), rows, merge, freeze: top, repeat: top }]));
+  file(`Báo cáo ngân hàng BYD - ${vn(S.now).replaceAll('/', '.')}.xlsx`, Excel.make([{ name: 'Khoản vay', cols: cols.map(x => x[1]), rows, merge, freeze: top, repeat: top }]));
 };
 
 // ---------- Sự kiện ----------
