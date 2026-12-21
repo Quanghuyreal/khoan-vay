@@ -397,17 +397,16 @@ const ics = id => {
   if (!ev.length) return toast('Không có kỳ nào phải trả.');
   file(`lich-tra-no-${S.now}.ics`, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Khoan vay//VI', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n') + '\r\n');
 };
-// Báo cáo Excel: một trang, chỉ các khoản đang vay. Xanh: số tổng; vàng: phải trả trong 3 ngày tới; đỏ: quá hạn
+// Báo cáo Excel: một trang, chỉ các khoản đang vay. Xanh: số tổng; đỏ: quá hạn (chỉ hiện khi có)
 const report = () => {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
   const c = (v, s = 'text', f) => ({ v, s, f }), day = d => C.diff('1899-12-30', d), L = Excel.col, add = (x, f) => x.reduce((n, y) => n + f(y), 0), op = S.L.filter(l => !l.c.closed);
   const banks = S.banks.map(b => ({ name: b.name, x: op.filter(l => l.bank === b.id).sort((a, b) => a.due < b.due ? -1 : 1) })).filter(b => b.x.length);
   if (!op.length) return toast('Không có khoản nào đang vay để báo cáo.');
   const cols = [['STT', 6], ['Ngân hàng', 19], ['Số khế ước', 16], ['Xe', 15], ['Đơn đặt hàng', 27], ['Ngày giải ngân', 13], ['Ngày đến hạn', 13], ['Kỳ hạn', 11], ['Còn (ngày)', 9], ['Lãi suất (%/năm)', 10], ['Số tiền vay', 18], ['Gốc đã trả', 17], ['Dư nợ gốc', 18], ['Kỳ trả tới', 13], ['Phải trả kỳ tới', 16]];
   // Kỳ tới: nếu đang quá hạn thì cộng hết phần quá hạn
-  const next = l => { const o = l.c.open, n = o[0], z = l.c.days ? o.filter(x => x.days) : o.filter(x => x.due === n?.due); return { due: n?.due, sum: add(z, x => x.left), k: l.c.days ? 'late' : n && n.safeIn <= 3 ? 'soon' : '' }; };
-  const rows = [Object.assign([c('BYD SÔNG LAM', 'h2')], { h: 20 }), Object.assign([c('CHI TIẾT CÁC KHOẢN ĐANG VAY', 'title')], { h: 26 }), [c(`Lập lúc ${p.hour}:${p.minute}:${p.second}, ${wd(S.now)} (giờ Hà Nội). Đơn vị tiền: đồng.`, '')]];
-  const ks = op.map(l => next(l).k), lg = [ks.includes('soon') ? 'Ô vàng: phải trả trong 3 ngày tới.' : '', ks.includes('late') ? 'Ô đỏ: đang quá hạn.' : ''].filter(Boolean).join(' '); rows.push([c(lg, '')]);
+  const next = l => { const o = l.c.open, n = o[0], z = l.c.days ? o.filter(x => x.days) : o.filter(x => x.due === n?.due); return { due: n?.due, sum: add(z, x => x.left), k: l.c.days ? 'late' : '' }; };
+  const wide = (v, s, i) => Object.assign(Array(cols.length).fill(null), { [i]: c(v, s) }), merge = ['M2:O2'];
+  const rows = [Object.assign([c('BYD SÔNG LAM', 'h2')], { h: 20 }), Object.assign(wide('CHI TIẾT CÁC KHOẢN ĐANG VAY', 'title', 0), { h: 26, 12: c('Đơn vị tiền: đồng', 'right') }), []];
   rows.push(Object.assign(cols.map(x => c(x[0], 'head')), { h: 36 })); const top = rows.length, subs = []; let n = 0;
   const line = (t, k, f, x) => [c('', 'tText'), c(t, 'tText'), c(`${k} khoản`, 'tText'), ...Array(7).fill(c('', 'tText')), f(10, add(x, l => l.principal)), f(11, add(x, l => l.c.paid)), f(12, add(x, l => l.c.balance)), c('', 'tText'), f(14, add(x, l => next(l).sum))];
   for (const b of banks) { const r = rows.length + 1;
@@ -415,8 +414,9 @@ const report = () => {
       rows.push(Object.assign([c(++n, 'int'), c(b.name), c(l.code), c(xe.join('\n')), c(po.join('\n')), c(day(l.start), 'date'), c(day(l.due), 'date'), c(C.term(l.start, l.due)), c(C.diff(S.now, l.due), 'int'), c(C.rateAt(l, S.now), 'rate'), c(l.principal, 'num'), c(l.c.paid, 'num'), c(l.c.balance, 'bNum', `K${w}-L${w}`), z.due ? c(day(z.due), z.k ? z.k + 'Date' : 'date') : c(''), c(z.sum, z.k ? z.k + 'Num' : 'bNum')], { h: 18 * Math.max(1, po.length, xe.length) })); }
     const e = rows.length; rows.push(line(`Cộng ${b.name}`, b.x.length, (i, v) => c(v, 'tNum', `SUM(${L(i)}${r}:${L(i)}${e})`), b.x)); subs.push(e + 1); }
   rows.push(line('Tổng cộng', op.length, (i, v) => c(v, 'tNum', subs.map(r => L(i) + r).join('+')), op));
-  // Chữ ký: chia đều theo chiều ngang, sửa trong Nhắc hạn, sao lưu
-  const sg = (S.set.sign || []).slice(0, 5), merge = []; if (sg.length) { const w = cols.length / sg.length, at = i => Math.round(i * w), put = (r, k, s) => { const o = Array(cols.length).fill(null); sg.forEach((x, i) => { o[at(i)] = c(x[k], s); merge.push(`${L(at(i))}${r}:${L(at(i + 1) - 1)}${r}`); }); return o; }; rows.push([]); rows.push(put(rows.length + 1, 'role', 'sign')); rows.push([], [], []); rows.push(put(rows.length + 1, 'name', 'name')); }
+  // Ngày lập nằm trên người ký cuối. Chữ ký chia đều theo chiều ngang, sửa trong Nhắc hạn, sao lưu
+  const sg = (S.set.sign || []).slice(0, 5), dc = sg.length > 1 ? Math.round((sg.length - 1) * cols.length / sg.length) : 10; rows.push([]); rows.push(wide(wd(S.now), 'mid', dc)); merge.push(`${L(dc)}${rows.length}:O${rows.length}`);
+  if (sg.length) { const w = cols.length / sg.length, at = i => Math.round(i * w), put = (r, k, s) => { const o = Array(cols.length).fill(null); sg.forEach((x, i) => { o[at(i)] = c(x[k], s); merge.push(`${L(at(i))}${r}:${L(at(i + 1) - 1)}${r}`); }); return o; }; rows.push([]); rows.push(put(rows.length + 1, 'role', 'sign')); rows.push([], [], []); rows.push(put(rows.length + 1, 'name', 'name')); }
   file(`Báo cáo ngân hàng BYD - ${vn(S.now).replaceAll('/', '.')}.xlsx`, Excel.make([{ name: 'Khoản vay', cols: cols.map(x => x[1]), rows, merge, freeze: top, repeat: top }]));
 };
 
