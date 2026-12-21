@@ -33,7 +33,7 @@ const Store = (() => {
   const list = (doc, c) => Object.entries(doc[c]).map(([id, d]) => ({ ...d, id }));
 
   const github = g => {
-    const srv = g.srv ?? SRV; let user = false, boss = '';
+    const srv = g.srv ?? SRV; let user = false, boss = '', name = '';
     const ask = async (path, body, t) => {
       let r; try { r = await fetch(srv + path, { method: body ? 'POST' : 'GET', cache: 'no-store', headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(t ? { Authorization: 'Bearer ' + t } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }); } catch { throw bad('srvoff'); }
       const j = await r.json().catch(() => null); if (!r.ok) throw bad(({ expired: 'uexpired', login: 'ulogin', denied: 'udenied', server: 'srvoff', source: 'srvoff', setup: 'srvoff' })[j?.error] || j?.error || 'srvoff'); return j;
@@ -82,26 +82,27 @@ const Store = (() => {
         const d = await read();
         // Thử quyền ghi bằng một mẩu trống không gắn vào đâu: chỉ mã có quyền ghi mới được GitHub chấp nhận
         const w = await call(`${api}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: '', encoding: 'utf-8' }) });
-        write1 = w.status === 201; doc = d;
+        write1 = w.status === 201; doc = d; name = '';
       } catch (e) { token = old; user = ou; throw e; }
       keepIt(keep);
     };
-    const keepIt = keep => { try { (keep ? localStorage : sessionStorage).setItem(KEY, (user ? 'u:' : '') + token); } catch {} fire(true); state(''); };
-    const enter = async (t, keep) => { // vào bằng phiên của tài khoản xem
+    const WHO = KEY + '-ten';
+    const keepIt = keep => { try { const k = keep ? localStorage : sessionStorage; k.setItem(KEY, (user ? 'u:' : '') + token); if (name) k.setItem(WHO, name); } catch {} fire(true); state(''); };
+    const enter = async (t, keep, who = '') => { // vào bằng phiên của tài khoản xem
       const old = token, ou = user; token = t; user = true; write1 = true;
       try { doc = await read(); } catch (e) { token = old; user = ou; throw e; }
-      keepIt(keep);
+      name = who; keepIt(keep);
     };
     // Máy quen: mỗi username có một khóa riêng trên máy này, đăng xuất vẫn giữ
     const DEV = KEY + '-may', devs = () => { try { return JSON.parse(localStorage.getItem(DEV)) || {}; } catch { return {}; } };
     const setDev = (u, t) => { const d = devs(); if (t) d[u] = t; else delete d[u]; try { localStorage.setItem(DEV, JSON.stringify(d)); } catch {} };
     const signin = async (username, code, keep) => {
-      if (code) { const r = await ask('/login', { username, code, keep }); if (r.dev) setDev(username, r.dev); return enter(r.token, keep); }
+      if (code) { const r = await ask('/login', { username, code, keep }); if (r.dev) setDev(username, r.dev); return enter(r.token, keep, username); }
       const dev = devs()[username]; if (!dev) throw bad('needpass');
       let r; try { r = await ask('/login', { username, dev }); } catch (e) { if (e.code === 'needpass') setDev(username, ''); throw e; }
-      return enter(r.token, true);
+      return enter(r.token, true, username);
     };
-    const signup = async (username, code, keep) => { const r = await ask('/signup', { username, code, keep }); if (r.dev) setDev(username, r.dev); return enter(r.token, keep); };
+    const signup = async (username, code, keep) => { const r = await ask('/signup', { username, code, keep }); if (r.dev) setDev(username, r.dev); return enter(r.token, keep, username); };
     const known = () => Object.keys(devs());
     // Việc của chủ kho: chứng minh quyền ghi bằng một mẩu chứa số ngẫu nhiên, không gửi mã GitHub cho máy chủ
     const admin = async (path, body) => {
@@ -111,16 +112,16 @@ const Store = (() => {
         try { return await ask(path, body, boss); } catch (e) { boss = ''; if (e.code !== 'uexpired' || i) throw e; }
       }
     };
-    const logout = () => { if (user && token) ask('/logout', {}, token).catch(() => {}); user = false; boss = ''; token = ''; sha = null; doc = null; write1 = false; try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch {} };
+    const logout = () => { if (user && token) ask('/logout', {}, token).catch(() => {}); user = false; boss = ''; token = ''; name = ''; sha = null; doc = null; write1 = false; try { for (const k of [localStorage, sessionStorage]) { k.removeItem(KEY); k.removeItem(WHO); } } catch {} };
     const saved = () => { try { return sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || ''; } catch { return ''; } };
     const start = async onState => {
       state = onState; const t = saved();
-      if (t) try { const k = !!localStorage.getItem(KEY); if (t.startsWith('u:')) await enter(t.slice(2), k); else await login(t, k); } catch (e) { if (['wrong', 'noaccess', 'uexpired'].includes(e.code)) logout(); else { user = write1 = t.startsWith('u:'); token = user ? t.slice(2) : t; } state(e.code || 'broken'); }
+      if (t) try { const k = !!localStorage.getItem(KEY); if (t.startsWith('u:')) await enter(t.slice(2), k, sessionStorage.getItem(WHO) || localStorage.getItem(WHO) || ''); else await login(t, k); } catch (e) { if (['wrong', 'noaccess', 'uexpired'].includes(e.code)) logout(); else { user = write1 = t.startsWith('u:'); token = user ? t.slice(2) : t; } state(e.code || 'broken'); }
       else state('login');
       setInterval(() => document.hidden || refresh(), 60000);
       document.addEventListener('visibilitychange', () => document.hidden || refresh());
     };
-    return { listen(c, f) { ls[c] = f; }, put: write('put'), patch: write('patch'), del: write('del'), login, signin, signup, known, admin, logout, start, refresh, can: () => !!token && write1, owner: () => !!token && write1 && !user, inside: () => !!token && !!doc, updated: () => doc?.updated || '', repo: g };
+    return { listen(c, f) { ls[c] = f; }, put: write('put'), patch: write('patch'), del: write('del'), login, signin, signup, known, admin, logout, start, refresh, can: () => !!token && write1, owner: () => !!token && write1 && !user, who: () => !token ? '' : user ? name : write1 ? 'Chủ kho' : '', inside: () => !!token && !!doc, updated: () => doc?.updated || '', repo: g };
   };
   return { where, memory, github };
 })();
