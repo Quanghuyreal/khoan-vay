@@ -109,6 +109,12 @@ const Core = (() => {
     un.forEach((c, i) => out[c.id] = { ...loan.cars[c.id], amount: base + (i >= un.length - odd ? 1 : 0), est: un.length > 1 });
     return out;
   };
+  // Gốc đã trả trừ dần theo xe từ trên xuống: hết nợ xe trên mới đến xe dưới. null = chưa rõ tiền vay của xe
+  const carDebt = loan => {
+    let r = livePays(loan).reduce((t, p) => t + (p.principal || 0), 0); const done = r >= loan.principal, out = {};
+    for (const c of liveCars({ cars: splitCars(loan) })) { const a = c.amount || 0, x = Math.min(a, r); r -= x; out[c.id] = done ? 0 : a ? a - x : null; }
+    return out;
+  };
   const installments = loan => loan.mode === 'schedule' ? [...(loan.schedule || [])].sort((a, b) => a.date < b.date ? -1 : 1) : [{ date: loan.due, amount: loan.principal }];
   const rateAt = (loan, s) => { let r = loan.rate, f = ''; for (const x of loan.rates || []) if (x.from <= s && x.from >= f) { r = x.rate; f = x.from; } return r; };
 
@@ -197,9 +203,9 @@ const Core = (() => {
       penalty += o.due < loan.due ? interest(loan, pays, o.due, min(now, loan.due), balFn) * (mult - 1) + interest(loan, pays, max(loan.due, o.due), now, balFn) * mult : interest(loan, pays, o.due, now, balFn) * mult;
     }
     const jump = worst ? nextJump(worst.due, days, rs) : null;
-    const paidCars = new Set(pays.flatMap(p => p.cars || []));
+    const carLeft = carDebt(loan), paidCars = new Set(Object.keys(carLeft).filter(k => carLeft[k] === 0));
     return { balance, paid, obs, open, closed, days, worst, overdue, group, why, trial, maxLate, short, orphans, end,
-      penalty: Math.round(penalty), jump: jump && jump.group > group ? jump : null, paidCars, pays, next: open[0] || null };
+      penalty: Math.round(penalty), jump: jump && jump.group > group ? jump : null, carLeft, paidCars, pays, next: open[0] || null };
   };
   // Lãi chưa trả: tính đến hôm nay và đến hết hạn vay (giả định dư nợ không đổi). known = false khi chưa biết kỳ trả lãi
   const accrued = (loan, c, now) => {
@@ -238,8 +244,8 @@ const Core = (() => {
     const codes = {}, vins = {}, out = [], norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     for (const l of all) {
       (codes[norm(l.code)] ||= []).push(l);
-      const paid = new Set(livePays(l).flatMap(p => p.cars || [])), open = l.principal - livePays(l).reduce((t, p) => t + (p.principal || 0), 0) > 0;
-      for (const c of liveCars(l)) if (norm(c.vin)) (vins[norm(c.vin)] ||= []).push({ l, open: open && !paid.has(c.id) });
+      const debt = carDebt(l);
+      for (const c of liveCars(l)) if (norm(c.vin)) (vins[norm(c.vin)] ||= []).push({ l, open: debt[c.id] !== 0 });
     }
     for (const k in codes) if (k && codes[k].length > 1) out.push({ kind: 'code', key: codes[k][0].code, loans: codes[k], hard: true });
     for (const k in vins) if (vins[k].length > 1) out.push({ kind: 'vin', key: k, loans: vins[k].map(x => x.l), hard: vins[k].filter(x => x.open).length > 1 });
@@ -279,10 +285,9 @@ const Core = (() => {
       const v = (c.vin || '').toUpperCase();
       if (!v) e.push('Có xe chưa nhập số xe.');
       else if (seen.has(v)) e.push(`Trùng xe: ${v} bị nhập hai lần trong khế ước này.`); seen.add(v);
-      if (!(c.amount > 0)) e.push(`Xe ${v || 'chưa có số xe'} chưa có số tiền vay.`);
-      for (const x of all) if (v && x.id !== id) { const paid = new Set(livePays(x).flatMap(p => p.cars || [])); const bal = x.principal - livePays(x).reduce((t, p) => t + (p.principal || 0), 0); if (bal > 0 && liveCars(x).some(y => (y.vin || '').toUpperCase() === v && !paid.has(y.id))) e.push(`Trùng xe: ${v} đang thế chấp ở khế ước ${x.code}.`); }
+      for (const x of all) if (v && x.id !== id) { const debt = carDebt(x); if (liveCars(x).some(y => (y.vin || '').toUpperCase() === v && debt[y.id] !== 0)) e.push(`Trùng xe: ${v} đang thế chấp ở khế ước ${x.code}.`); }
     }
-    if (cars.length) { const t = cars.reduce((a, c) => a + (c.amount || 0), 0); if (t !== L.principal) e.push(`Tổng tiền vay các xe là ${fmt(t)} đ, lệch ${fmt(Math.abs(t - L.principal))} đ so với số tiền giải ngân.`); }
+    if (cars.length) { const t = cars.reduce((a, c) => a + (c.amount || 0), 0), un = cars.filter(c => !(c.amount > 0)).length; if (un ? L.principal - t < un : t !== L.principal) e.push(`Tổng tiền vay các xe là ${fmt(t)} đ, lệch ${fmt(Math.abs(t - L.principal))} đ so với số tiền giải ngân.`); }
     return [...new Set(e)];
   };
   const checkPay = (loan, p, now) => {
@@ -298,5 +303,5 @@ const Core = (() => {
   };
   const fmt = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-  return { num, str, diff, add, dow, addMonths, validDate, today, lunar, holidays, offReason, safeDate, groupOf, nextJump, calc, interest, accrued, interestDates, installments, livePays, liveCars, splitCars, liveFees, around, term, gaps, dups, checkLoan, checkPay, rateAt, fmt, vn };
+  return { num, str, diff, add, dow, addMonths, validDate, today, lunar, holidays, offReason, safeDate, groupOf, nextJump, calc, interest, accrued, interestDates, installments, livePays, liveCars, splitCars, carDebt, liveFees, around, term, gaps, dups, checkLoan, checkPay, rateAt, fmt, vn };
 })();

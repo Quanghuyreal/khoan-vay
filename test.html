@@ -93,5 +93,11 @@ const c=C.calc(b,'2026-12-21');eq('chốt lãi sau ngày nghỉ',[c.open[0].star
 eq('kỳ đã chốt',c.obs.filter(o=>o.kind=='l').slice(0,2).map(o=>[o.due,o.amount,o.est,o.left]),[['2026-10-22',3400000,3400000,0],['2026-11-23',6400000,6400000,0]]);
 eq('lãi cộng dồn sau ngày nghỉ',C.accrued(b,c,'2026-12-21').now,5600000);
 eq('quá hạn đếm từ ngày trả',C.calc(b,'2026-12-24').days,2);}
+{// Trừ nợ theo xe từ trên xuống
+const m={...L,principal:500,cars:{b:{n:1,vin:'B',amount:200},a:{n:0,vin:'A',amount:200},c:{n:2,vin:'C',amount:100}},payments:{}},g=(p,x=m)=>{const y=C.calc({...x,payments:{p:{date:L.start,principal:p}}},L.start);return[y.carLeft.a,y.carLeft.b,y.carLeft.c,[...y.paidCars].join('')]};
+eq('xe chưa trả',g(0),[200,200,100,'']);eq('xe trả dở',g(150),[50,200,100,'']);eq('xe hết xe trên',g(200),[0,200,100,'a']);eq('xe sang xe dưới',g(450),[0,0,50,'ab']);eq('xe hết nợ',g(500),[0,0,0,'abc']);
+eq('xe chia đều',g(300,{...m,cars:{a:{n:0},b:{n:1},c:{n:2}}}),[0,33,167,'a']);
+eq('không cần tiền từng xe',C.checkLoan({...L,cars:{x:{vin:'V1',amount:0},y:{vin:'V2',amount:0}}},[]),[]);
+const z={...L,id:'1',principal:500,cars:m.cars,payments:{p:{date:L.start,principal:200}}};eq('xe đã trả vay lại được',[C.checkLoan({...L,code:'Z1',cars:{x:{vin:'A',amount:1e9}}},[z],'2').length,C.checkLoan({...L,code:'Z1',cars:{x:{vin:'B',amount:1e9}}},[z],'2').length],[0,1]);}
 o.textContent=ok+' đạt, '+bad.length+' lỗi\n'+bad.slice(0,30).join('\n');
 </script>
